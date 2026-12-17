@@ -9,10 +9,11 @@ import tomllib
 root = Path(__file__).resolve().parents[1]
 rust = root / "src-tauri"
 version = json.loads((root / "package.json").read_text(encoding="utf-8"))["version"]
+config = json.loads((rust / "tauri.conf.json").read_text(encoding="utf-8"))
 manifest = tomllib.loads((rust / "Cargo.toml").read_text(encoding="utf-8"))["package"]
 locked = tomllib.loads((rust / "Cargo.lock").read_text(encoding="utf-8"))["package"]
 versions = {
-    "tauri.conf.json": json.loads((rust / "tauri.conf.json").read_text(encoding="utf-8"))["version"],
+    "tauri.conf.json": config["version"],
     "Cargo.toml": manifest["version"],
     "Cargo.lock": next((p["version"] for p in locked if p["name"] == manifest["name"]), None),
 }
@@ -21,6 +22,13 @@ for name, actual in versions.items():
         sys.exit(f"{name} version {actual} differs from package.json {version}")
 if len(sys.argv) > 1 and sys.argv[1:] != [f"v{version}"]:
     sys.exit(f"Expected release tag v{version}, got {sys.argv[1:]}")
+
+repository = manifest["repository"]
+if slug := os.environ.get("RELEASE_REPOSITORY"):
+    if repository != f"https://github.com/{slug}":
+        sys.exit(f"Cargo.toml repository does not match the release repository {slug}")
+if config["plugins"]["updater"]["endpoints"] != [f"{repository}/releases/latest/download/latest.json"]:
+    sys.exit("The updater feed must point to the package repository")
 
 changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
 sections = re.split(r"^## ", changelog, maxsplit=2, flags=re.MULTILINE)
@@ -32,4 +40,4 @@ if output := os.environ.get("GITHUB_OUTPUT"):
     # Encode multi-line Markdown as one workflow output, decoded by fromJSON.
     with open(output, "a", encoding="utf-8") as stream:
         print("notes=" + json.dumps(notes.strip()), file=stream)
-print("Release versions and notes agree:", version)
+print("Release versions, updater feed and notes agree:", version)

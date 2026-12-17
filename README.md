@@ -3,8 +3,9 @@
 [0.2.0 release notes](CHANGELOG.md#020-unreleased) · [0.1.1 release evidence](docs/change-set-2026-09-05.md#public-release-verification)
 
 Region screenshots with an annotation editor, for macOS, Windows and Linux.
-Press the hotkey, drag a rectangle, draw on it, copy or save. Part of the
-[Axio](https://axio.sh) family of developer tools.
+Press the hotkey, drag a rectangle, draw on it, copy or save. Capture is
+part of the Ninja family of desktop utilities maintained by Umbral.
+The application and its installers retain the name Axio Capture.
 
 This is the first cut. It captures a region, lets you annotate it, and keeps
 itself updated. Window and full-screen capture, recording, uploaders and the
@@ -16,7 +17,7 @@ later milestones, not missing pieces of this one.
 **0.2.0 is in preparation.** This source includes Redact, editable drafts
 and automatic preview resizing across displays.
 
-[Download 0.1.1](https://github.com/umbra-ninja/capture/releases/tag/v0.1.1)
+[Download 0.1.1](https://github.com/umbral-au/ninja-capture/releases/tag/v0.1.1)
 for macOS, Windows or Linux. The published Mac disk images for Apple
 Silicon and Intel are signed and notarised. Windows and Linux installer
 behaviour and an installed upgrade through the public feed still need
