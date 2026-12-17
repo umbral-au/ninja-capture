@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Moving the editor between displays with different scales now refits
+  the preview immediately. Text you are typing stays on the same spot
+  in the image.
+- Reopen the current draft from the tray with its annotations, undo and
+  redo history intact, even after Copy or Save closes the editor. Capture
+  keeps one draft in memory until the image changes or the app quits.
+- On macOS, return keyboard focus to the previous app when the editor
+  closes or a selection is cancelled. Cancelling from an open editor
+  returns to that editor.
+- Use Redact (`D`) to cover details with a solid mask. Blur (`B`) still
+  pixelates. Copy, Save, Save As and Export attachment stay disabled
+  while drawing. Finish the mark and issue a new command to export it.
 - Saving never replaces an earlier capture. Save and the save after-capture
   action create each file exclusively and move on to `-2`, `-3`, ... (or the
   next `%n%`) when the name is taken, so two captures in one second or a

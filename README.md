@@ -1,6 +1,6 @@
 # Axio Capture
 
-Current source changes and verification gates: [September 5 change set](docs/change-set-2026-09-05.md).
+[Unreleased changes](CHANGELOG.md#unreleased) · [September 5 release evidence](docs/change-set-2026-09-05.md).
 
 Region screenshots with an annotation editor, for macOS, Windows and Linux.
 Press the hotkey, drag a rectangle, draw on it, copy or save. Part of the
@@ -8,7 +8,7 @@ Press the hotkey, drag a rectangle, draw on it, copy or save. Part of the
 
 This is the first cut. It captures a region, lets you annotate it, and keeps
 itself updated. Window and full-screen capture, recording, uploaders and the
-agent-facing API (an MCP server, live capture control, redaction) are
+agent-facing API (an MCP server, live capture control, automatic redaction) are
 later milestones, not missing pieces of this one.
 
 ## Status
@@ -41,12 +41,28 @@ on as of 2026-09-02:
 | Settings, updates, captures folder | The tray menu |
 
 The editor has arrows, lines, rectangles, ellipses, freehand pen, highlighter,
-text, numbered steps and blur (pixelate). Hold `Shift` to constrain a shape.
-Keys `A L R E P H T N B` pick tools; `Ctrl/⌘+Z` undoes; `Ctrl/⌘+C` copies the
-result to the clipboard; `Ctrl/⌘+S` saves a PNG named by the file-name
-pattern into the save folder; `Ctrl/⌘+Shift+S` picks a location. Closing the
-editor discards its annotations; the capture itself stays until the next one,
-so **Open editor** in the tray brings it back clean.
+text, numbered steps and Blur (pixelation). Keys `A L R E P H T N B` pick
+these tools in order. Hold `Shift` to constrain a shape. `Ctrl/⌘+Z` undoes,
+`Ctrl/⌘+C` copies the image and `Ctrl/⌘+S` saves a PNG to the save folder.
+`Ctrl/⌘+Shift+S` picks a location.
+
+**Redact (D) · unreleased.** Set **After a capture** to **Open the editor**
+before capturing sensitive content. The other modes can copy or save the
+original crop immediately. Drag a solid rectangle over the entire detail,
+release and inspect the edges. Copy, Save, Save As and Export attachment
+wait for you to finish drawing and issue a fresh command. `Esc` cancels
+the current mark.
+
+Redact replaces the covered pixels in the exported image. Blur samples the
+image to create a mosaic.
+
+**Resume a draft · unreleased.** Choose **Open editor** in the tray to
+continue editing after closing the window, including after Copy or Save
+closes it automatically. Capture keeps the original image, annotations
+and undo history in memory. Undo can reveal the original pixels in the
+editor. Only the flattened image goes to the clipboard or exported file.
+Taking another capture, opening another image or quitting clears the
+previous draft. Cancelling a selection keeps it.
 
 ## Settings
 

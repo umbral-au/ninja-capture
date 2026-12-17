@@ -1,8 +1,7 @@
 # Axio Capture handoff
 
-For the September 5 implementation and its remaining gates, see
-[the current change set](change-set-2026-09-05.md). Earlier verification entries
-below apply to their recorded revisions, not automatically to this change.
+For v0.1.1 and its remaining checks, see the [September 5 change set](change-set-2026-09-05.md).
+Manual Redact and the export guard are [unreleased](../CHANGELOG.md#unreleased).
 
 The pick-up-here page. Written 2026-09-02 at the 0.1.0 release. If a fact
 here disagrees with the code or the release page, the code and the release
@@ -13,7 +12,7 @@ page win; update this file.
 A ShareX-style region screenshot tool with an annotation editor, for macOS,
 Windows and Linux. Built as a subproduct of Axio, the developer-tools brand,
 because the intended differentiator is agent-facing: an MCP server,
-structured capture metadata, accessibility-tree capture, redaction. None of
+structured capture metadata, accessibility-tree capture, automatic redaction. None of
 that exists yet. By owner decision the first cut is the ShareX basics, and
 they ship first.
 
@@ -94,12 +93,19 @@ Read `AGENTS.md` for the module map. The shape:
   position then size after creation pushes the top edge off-screen on
   macOS), raised to screen-saver level to cover the menu bar. Revealed only
   once the page has drawn the frozen screen.
-- **Editor** (`src/editor/main.ts`): an immutable `shapes` array re-rendered
-  onto the bitmap; undo is a stack of snapshots; blur pixelates whatever is
-  already composited under it. Closing destroys the window; the capture
-  survives in `AppState`.
+- **Editor** (`src/editor/main.ts`) draws the bitmap and annotations from
+  undoable snapshots. Redact covers whole image pixels before any Blur
+  samples them and again above the finished annotations. A drag belongs
+  to one pointer. It blocks all four editor exports until release or
+  cancellation. Closing keeps the original crop and editable history in
+  memory for the current capture. Replacing the image replaces both.
+  A display scale change can happen without a window resize. The editor
+  watches both and refits the preview and active text box while keeping
+  the canvas bitmap at its original dimensions.
 - **IPC** (`commands.rs`, `src/shared/ipc.ts`): images cross as raw bytes,
-  never base64; export takes a raw PNG body with the action in a header.
+  never base64. Export takes a raw PNG body with the action in a header.
+  The editor fetches draft metadata first and requests matching PNG bytes
+  by capture ID. A stale close cannot attach edits to a different image.
 - **Settings** (`settings.rs`): one JSON file, `#[serde(default)]` on every
   field. `apply_system` pushes the login item and the Dock policy.
   `commit` registers a new hotkey before writing the file and puts the old
@@ -128,7 +134,10 @@ Read `AGENTS.md` for the module map. The shape:
   `src-tauri/Info.plist` plus the initial activation policy set on `App`
   in `setup` (tao applies it after setup, so a runtime call there is
   overwritten).
-- **Close destroys.** Hidden windows lingered; the owner wanted them gone.
+- **Close destroys the window.** Manual and successful automatic closes
+  store the draft before destroying the webview. No draft file is written.
+  On macOS, yield focus through AppKit when Capture is still active. If a
+  selection interrupted editing, cancelling it restores that editor.
 - **Signed with an Apple Development identity.** macOS ties the Screen
   Recording grant to the code signature; an ad-hoc signature changes every
   build and silently loses the grant while the toggle still looks on.
@@ -138,6 +147,29 @@ Read `AGENTS.md` for the module map. The shape:
   new grant up.
 
 ## What is proven and what is not
+
+**Unreleased editor check.** `pnpm test` exercises pointer ownership,
+cancellation, keyboard repeats, undo, retry and render order with mocked
+canvas and native calls. For pixel acceptance, use two fictional crops
+that differ only inside the same mask. Add an arrow outside the mask.
+Try Copy and Save mid-drag, release, then export each crop with fresh
+commands. Decode the clipboard images and PNGs. Require identical RGBA
+across all four results, solid opaque pixels throughout the mask and
+unchanged pixels outside the mask and arrow. Repeat with Blur intersecting
+the mask in both drawing orders. On an isolated host also verify focus
+return, cancelled selection, denied writes and retry without recapture.
+After manual close and each automatic close, type into the original
+window without clicking it. Reopen the editor, check the mask before
+export, undo and redo it, and compare the reopened output pixel for pixel.
+Opening a new image must start with no marks or undo history.
+
+**Display scale check.** Move the editor from 2× to 1× and back at a fixed
+window size. A 1280 × 640 image in a 1100 × 604 stage should occupy
+640 × 320, then 1068 × 534, then 640 × 320 CSS pixels. Compare the saved
+PNGs pixel for pixel. Repeat with unfinished text and check that it
+stays editable at the same image coordinates.
+
+**Historical release checks**
 
 Proven on the owner's Apple Silicon Mac: capture, overlay placement,
 permission recovery, editor tools, settings, real close, menu-bar mode,
@@ -166,7 +198,7 @@ gates. See the dated change-set receipt for exact provenance.
 4. Then the roadmap the product was started for, roughly in this order:
    window and full-screen capture; the MCP server and CLI mirror; the
    structured sidecar and model-ready output profile; accessibility-tree
-   capture with numbered markers; redaction before handoff; an event stream;
+   capture with numbered markers; automatic redaction before handoff; an event stream;
    recording; uploaders with ShareX `.sxcu` compatibility. The first-party
    upload destination question from ADR 0016 (Worker or Compose service on
    the VPS) comes back with the uploaders.
