@@ -13,9 +13,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - run: python3 scripts/check-release.py
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.12.0
+          node-version-file: .node-version
       # Reads the pnpm version from package.json's packageManager; Node 25+
       # no longer ships corepack.
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4

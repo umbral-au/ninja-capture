@@ -1,6 +1,6 @@
 # Axio Capture
 
-[Unreleased changes](CHANGELOG.md#unreleased) · [September 5 release evidence](docs/change-set-2026-09-05.md).
+[0.2.0 release notes](CHANGELOG.md#020-unreleased) · [0.1.1 release evidence](docs/change-set-2026-09-05.md#public-release-verification)
 
 Region screenshots with an annotation editor, for macOS, Windows and Linux.
 Press the hotkey, drag a rectangle, draw on it, copy or save. Part of the
@@ -13,23 +13,15 @@ later milestones, not missing pieces of this one.
 
 ## Status
 
-0.1.0 is released for all three platforms, and this is what that claim rests
-on as of 2026-09-02:
+**0.2.0 is in preparation.** This source includes Redact, editable drafts
+and automatic preview resizing across displays.
 
-- **Verified on macOS**, by the owner on an Apple Silicon Mac: region capture
-  and overlay placement, the Screen Recording recovery flow, the editor and
-  its tools, settings persistence, real window close, and menu-bar mode. The
-  signed bundle keeps its permission grant across rebuilds.
-- **Built in CI, never run:** the Windows and Linux installers compile,
-  bundle and sign, but nobody has launched them yet. Linux on Wayland is the
-  least certain: capture goes through the desktop portal and the hotkey
-  depends on the compositor implementing the GlobalShortcuts portal.
-- **Wired, not exercised:** in-app updating (the feed is live, but nothing
-  older than 0.1.0 exists to update from; the first `v0.1.1` tag is the
-  test), launch at login, notifications, and the move-to-Applications offer.
-- **Known rough edges:** macOS bundles are signed but not notarised, so
-  another Mac needs right-click, Open on first launch; the local DMG step
-  occasionally fails on a stale mount (CI builds the DMGs).
+[Download 0.1.1](https://github.com/umbra-ninja/capture/releases/tag/v0.1.1)
+for macOS, Windows or Linux. The published Mac disk images for Apple
+Silicon and Intel are signed and notarised. Windows and Linux installer
+behaviour and an installed upgrade through the public feed still need
+verification. See the [handoff](docs/handoff.md#historical-release-checks)
+for the scope of previous checks.
 
 ## Use
 
@@ -119,12 +111,17 @@ itself into `/Applications`, replacing the copy there.
 
 ### Releasing
 
-1. Bump `version` in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and
-   `package.json`, and commit.
-2. Tag it: `git tag v0.1.1 && git push --tags`.
-3. The release workflow builds macOS (Apple Silicon and Intel), Windows and
-   Linux, signs the updater artifacts, and opens a **draft** release with
-   `latest.json`. Review and publish it; the app polls `releases/latest`.
+1. Match the version in `package.json`, `src-tauri/tauri.conf.json`,
+   `src-tauri/Cargo.toml` and the app entry in `src-tauri/Cargo.lock`.
+   Put the version's notes first in `CHANGELOG.md`. Run
+   `python3 scripts/check-release.py v0.2.0` for this candidate.
+2. After the source checks pass and packaging is approved, push only
+   the corresponding version tag. The [release workflow](.github/workflows/release.yml)
+   builds for both Mac architectures, Windows and Linux. It creates a
+   **draft** with the changelog entry, signed updater files and `latest.json`.
+3. Follow the [distribution checks](docs/handoff.md#how-to-release)
+   before publishing. Publishing the draft makes the update visible to
+   installed copies.
 
 The workflow needs two repository secrets: `TAURI_SIGNING_PRIVATE_KEY`, the
 contents of the private key, and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, empty
@@ -148,7 +145,8 @@ distribution to other Macs needs Developer ID plus notarisation.
 
 ## Build
 
-Prerequisites: Rust 1.85+, Node 22+, pnpm, and the
+Use Rust 1.98.1, Node 26.12.0, pnpm 11.24.0, Python 3.11+ for the
+release check, and the
 [Tauri platform dependencies](https://tauri.app/start/prerequisites/) for your
 OS (Xcode Command Line Tools on macOS; WebView2 and the MSVC toolchain on
 Windows; `webkit2gtk-4.1`, `libappindicator3`, `librsvg2` and `patchelf` on
@@ -157,14 +155,13 @@ Debian-family Linux, plus `libxcb`, `libxrandr`, `libdbus-1`, `libpipewire-0.3`,
 release workflow has the exact `apt-get` line).
 
 ```bash
-pnpm install
+pnpm install --frozen-lockfile
 pnpm app            # run in development
 pnpm app:build      # installers under src-tauri/target/release/bundle
 ```
 
-Without `APPLE_SIGNING_IDENTITY` the macOS bundle is only ad-hoc signed; see
-Releasing above for why that matters. Notarisation is not set up yet, so a
-bundle from another Mac opens after a right-click, Open.
+Without `APPLE_SIGNING_IDENTITY` the macOS bundle is only ad-hoc signed.
+Developer ID signing and notarisation are separate distribution steps.
 
 ## Layout
 

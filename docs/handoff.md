@@ -1,11 +1,9 @@
 # Axio Capture handoff
 
-For v0.1.1 and its remaining checks, see the [September 5 change set](change-set-2026-09-05.md).
-Manual Redact and the export guard are [unreleased](../CHANGELOG.md#unreleased).
-
-The pick-up-here page. Written 2026-09-02 at the 0.1.0 release. If a fact
-here disagrees with the code or the release page, the code and the release
-page win; update this file.
+The [v0.2.0 candidate](../CHANGELOG.md#020-unreleased) adds manual Redact,
+export safeguards, draft recovery and display fixes. The [September 5
+release verification](change-set-2026-09-05.md#public-release-verification)
+applies to v0.1.1.
 
 ## What it is
 
@@ -24,10 +22,8 @@ Apache-2.0, public from day one.
 
 | Thing | Location |
 | --- | --- |
-| Source | `umbra-me/axio-capture`, branch `main`; checkout at `brands/axio/repos/axio-capture` under the Umbra control plane |
-| Workspace declaration | `brands/axio/workspace.yaml` and `workspace.lock`, component `axio/capture`, `required: false`, pinned by full commit |
-| Control-plane records | `catalog/repositories.json` (`product-app`, public, no production dependency), `docs/repository-registry.md`, `docs/project-status.md` (Axio → Axio Capture), `docs/changelog.md` |
-| Release | https://github.com/umbra-me/axio-capture/releases/tag/v0.1.0, tag at `4180fa2` |
+| Source | [umbra-ninja/capture](https://github.com/umbra-ninja/capture), branch `main` |
+| Published release | [Axio Capture v0.1.1](https://github.com/umbra-ninja/capture/releases/tag/v0.1.1) |
 | Update feed | `https://github.com/umbra-me/axio-capture/releases/latest/download/latest.json`, declared in `src-tauri/tauri.conf.json` under `plugins.updater` |
 | Updater signing key | Private: `~/.tauri/axio-capture.key` on the owner's Mac (no password); backed up as a note in Proton Pass, vault **Umbra**, "axio-capture updater signing key"; set as repository secret `TAURI_SIGNING_PRIVATE_KEY`. Public half is in `tauri.conf.json`. **Losing the private key means no installed copy can ever update again.** |
 | Code-signing identity | `Developer ID Application: KIAN PHILIP WATKINS (N7447R8KW2)` in the owner's login Keychain; verified September 5 signed build, expires September 6, 2031. The Apple Silicon 0.1.1 candidate is notarized/stapled through the reviewed one-off release workflow. CI still has no Developer ID certificate secrets; its macOS outputs require replacement or separate signing/notarization. |
@@ -38,11 +34,11 @@ Apache-2.0, public from day one.
 ## How to work on it
 
 ```bash
-cd brands/axio/repos/axio-capture
-pnpm install                    # esbuild approval is in pnpm-workspace.yaml (pnpm 10+)
-pnpm app                        # dev: Vite + debug build; app lives in the menu bar
-cd src-tauri && cargo test && cargo clippy --all-targets && cargo fmt -- --check
-pnpm typecheck && pnpm build    # frontend
+pnpm install --frozen-lockfile
+pnpm lint && pnpm typecheck && pnpm test && pnpm build
+python3 scripts/check-release.py
+(cd src-tauri && cargo fmt -- --check && cargo check --locked && \
+  cargo clippy --all-targets --locked -- -D warnings && cargo test --locked)
 ```
 
 A running app takes a second launch as a command: `axio-capture` starts a
@@ -64,21 +60,26 @@ stale `/Volumes/dmg.*` mount, eject it or pass `--bundles app`.
 
 ## How to release
 
-1. Bump `version` in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`,
-   `package.json`; add a `CHANGELOG.md` entry; commit and push.
-2. `git tag -a vX.Y.Z -m "Axio Capture X.Y.Z" && git push origin vX.Y.Z`.
-3. `.github/workflows/release.yml` builds macOS (aarch64, x86_64), Windows
-   and Linux (Ubuntu 24.04), signs the updater artifacts, and opens a
-   **draft** release with `latest.json`. About eight minutes.
-4. Publish: `gh release edit vX.Y.Z --draft=false --latest --notes-file …`.
-   Installed apps poll `releases/latest`, so the draft is invisible until
-   this step.
-5. In the control plane: move `brands/axio/workspace.lock` to the release
-   commit, commit and push the workspace, then move the gitlink, note the
-   release in `docs/changelog.md`, commit and push.
-
-Re-tagging is acceptable only while the release is still a draft; that is
-how the two CI fixes on the way to 0.1.0 were handled.
+1. Match the version across `package.json`, `src-tauri/tauri.conf.json`,
+   `src-tauri/Cargo.toml` and the app entry in `src-tauri/Cargo.lock`.
+   Start the changelog with `## X.Y.Z (unreleased)`. The workflow uses
+   the text up to the next version heading as the draft body. Check the
+   intended tag locally with `python3 scripts/check-release.py vX.Y.Z`.
+2. After review and packaging approval, tag the checked commit and push
+   only that tag. The [release workflow](../.github/workflows/release.yml)
+   prepares a draft with both Mac architectures, Windows, Linux,
+   updater signatures and `latest.json`.
+3. Complete Developer ID signing, notarisation and stapling for the
+   final Mac bundles and disk images. [Check the portable archives](#portable-updater-archive-acceptance).
+   Sign the final updater bytes and refresh the matching feed entries
+   whenever a package changes.
+4. Check each installer’s product, version, platform, architecture,
+   format, digest and applicable signatures. Verify install, upgrade
+   from v0.1.1, refusal and cancellation on isolated hosts. Include the
+   legacy update URL used by existing copies.
+5. Publish the reviewed draft only after approval. Verify the public
+   feed and assets against the reviewed files, then exercise the
+   installed update path. Record delivery and runtime results separately.
 
 ## Architecture in one screen
 
@@ -169,7 +170,7 @@ window size. A 1280 × 640 image in a 1100 × 604 stage should occupy
 PNGs pixel for pixel. Repeat with unfinished text and check that it
 stays editable at the same image coordinates.
 
-**Historical release checks**
+### Historical release checks
 
 Proven on the owner's Apple Silicon Mac: capture, overlay placement,
 permission recovery, editor tools, settings, real close, menu-bar mode,

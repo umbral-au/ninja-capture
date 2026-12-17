@@ -53,7 +53,7 @@ beforeAll(async () => {
   vi.mocked(ipc.fetchBitmap).mockResolvedValue({ width: 128, height: 128, close: vi.fn() } as unknown as ImageBitmap);
   vi.mocked(ipc.getSettings).mockResolvedValue(settings);
   vi.mocked(ipc.setSettings).mockResolvedValue(settings);
-  vi.mocked(ipc.appInfo).mockResolvedValue({ version: "0.1.1", shortcut: "Alt+F9", save_dir: "/captures", default_save_dir: "/captures", settings_path: "/fixture/settings.json" });
+  vi.mocked(ipc.appInfo).mockResolvedValue({ version: "0.2.0", shortcut: "Alt+F9", save_dir: "/captures", default_save_dir: "/captures", settings_path: "/fixture/settings.json" });
   vi.mocked(ipc.namingTokens).mockResolvedValue([]);
   vi.mocked(ipc.previewFileName).mockResolvedValue("/captures/example.png");
   await import("../src/editor/main");
