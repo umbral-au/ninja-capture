@@ -49,6 +49,10 @@ the current mark.
 Redact replaces the covered pixels in the exported image. Blur samples the
 image to create a mosaic.
 
+**Export attachment.** Writes the annotated PNG and a small manifest to
+`Attachments` in the save folder, so another program can check the image
+arrived intact. See the [attachment format](docs/attachment-format.md).
+
 **Resume a draft · unreleased.** Choose **Open editor** in the tray to
 continue editing after closing the window, including after Copy or Save
 closes it automatically. Capture keeps the original image, annotations
