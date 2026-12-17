@@ -57,14 +57,14 @@ jobs:
                 "id": 486438994,
                 "files": {
                   "Axio.Capture-0.2.0-1.x86_64.rpm": "97abd48473b47c603c45be5a931d87354d90697604eab79ad68bef6bf7bbf00f",
-                  "Axio.Capture_0.2.0_aarch64.dmg": "a00041d22db6c782fa8e6073db692ead75e22d48749b1467ea928021aadf159f",
+                  "Axio.Capture_0.2.0_aarch64.dmg": "917d990c46e3c966f8ef2a4dbc0b0c623e53de6cd7e64cbf151ee920ad41736a",
                   "Axio.Capture_0.2.0_amd64.AppImage": "b8b00f334ffd88081a927d69f9f7746a338309edde77f9a5c9a8a8adda0b85f6",
                   "Axio.Capture_0.2.0_amd64.deb": "2a3027825d5678b31b72f9a1362a8771304e180aac4a31ca73a942a44b8430d1",
                   "Axio.Capture_0.2.0_x64-setup.exe": "07dc3f315cc1d24ea209545e1e90a0c314490317a4123d81fe19de44d3ec9e12",
-                  "Axio.Capture_0.2.0_x64.dmg": "5092497e06cd12d8d0ed8b9e3fb519865d1f5b2bb77e3194d62ea7e14dca583b",
+                  "Axio.Capture_0.2.0_x64.dmg": "6d17ff8bb682d7dd8b950c4ef40dedd4a88736317b5b7bf30df6de32de20d3fc",
                   "Axio.Capture_0.2.0_x64_en-US.msi": "963b5b0d77ccdcb529a9ad4aa4f6395b661d8859a16be2064115a7521c14f31b",
-                  "Axio.Capture_aarch64.app.tar.gz": "2c9020e175407810d984cc901fae2f6182208221660cbc1180f862f3ae416a7d",
-                  "Axio.Capture_x64.app.tar.gz": "73a32d7aa32eda68ca1257e362af70c03f7a2a136ecada6b999b733971eeb0f6"
+                  "Axio.Capture_aarch64.app.tar.gz": "8a7a6013c8142920683e6846c268663887c4001ef4ed81d94d33a945b47c7779",
+                  "Axio.Capture_x64.app.tar.gz": "df26a8cd968db181cec0a86aa943acbc3d0f4924b4446d8fcd931f01c2a51e3d"
                 },
                 "installed": {
                   "rpm": "6388fb52ce2c2e7d5f9660158b794052ce9cbc9c024d71905dce53c15f00bbf7",
@@ -170,18 +170,21 @@ jobs:
             tar -xzf "$version"/*.app.tar.gz -C "$version/archive"
             inspect "$version/archive/$app"
             cmp "$installed/Contents/MacOS/axio-capture" "$version/archive/$app/Contents/MacOS/axio-capture"
+            # Both versions must be Developer ID signed, notarised and stapled.
+            for item in "$installed" "$version/archive/$app"; do
+              codesign --verify --deep --strict "$item"
+              codesign -dvv "$item" 2>&1 | grep -qx 'TeamIdentifier=N7447R8KW2'
+              xcrun stapler validate "$item"
+              spctl --assess --type execute --verbose=4 "$item"
+            done
+            xcrun stapler validate "$version"/*.dmg
+            spctl --assess --type open --context context:primary-signature --verbose=4 "$version"/*.dmg
             if [ "$version" = 0.1.1 ]; then
-              codesign --verify --deep --strict "$installed"
               mkdir -p "$(dirname "$settings")"
               cp fixture.json "$settings"
             else
               cmp fixture.json "$settings"
               echo 'Synthetic settings preserved'
-              if codesign --verify --deep --strict "$installed"; then
-                echo 'Strict bundle verification passed'
-              else
-                echo '::warning::Draft failed strict bundle verification. Distribution is blocked.'
-              fi
             fi
             echo "Installed $version on $arch and matched the updater executable"
           done
