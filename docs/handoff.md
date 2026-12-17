@@ -1,19 +1,16 @@
 # Axio Capture handoff
 
-For the September 5 implementation and its remaining gates, see
-[the current change set](change-set-2026-09-05.md). Earlier verification entries
-below apply to their recorded revisions, not automatically to this change.
-
-The pick-up-here page. Written 2026-09-02 at the 0.1.0 release. If a fact
-here disagrees with the code or the release page, the code and the release
-page win; update this file.
+The [v0.2.0 candidate](../CHANGELOG.md#020-unreleased) adds manual Redact,
+export safeguards, draft recovery and display fixes. The [September 5
+release verification](change-set-2026-09-05.md#public-release-verification)
+applies to v0.1.1.
 
 ## What it is
 
 A ShareX-style region screenshot tool with an annotation editor, for macOS,
 Windows and Linux. Built as a subproduct of Axio, the developer-tools brand,
 because the intended differentiator is agent-facing: an MCP server,
-structured capture metadata, accessibility-tree capture, redaction. None of
+structured capture metadata, accessibility-tree capture, automatic redaction. None of
 that exists yet. By owner decision the first cut is the ShareX basics, and
 they ship first.
 
@@ -25,11 +22,9 @@ Apache-2.0, public from day one.
 
 | Thing | Location |
 | --- | --- |
-| Source | `umbra-me/axio-capture`, branch `main`; checkout at `brands/axio/repos/axio-capture` under the Umbra control plane |
-| Workspace declaration | `brands/axio/workspace.yaml` and `workspace.lock`, component `axio/capture`, `required: false`, pinned by full commit |
-| Control-plane records | `catalog/repositories.json` (`product-app`, public, no production dependency), `docs/repository-registry.md`, `docs/project-status.md` (Axio → Axio Capture), `docs/changelog.md` |
-| Release | https://github.com/umbra-me/axio-capture/releases/tag/v0.1.0, tag at `4180fa2` |
-| Update feed | `https://github.com/umbra-me/axio-capture/releases/latest/download/latest.json`, declared in `src-tauri/tauri.conf.json` under `plugins.updater` |
+| Source | [umbral-au/ninja-capture](https://github.com/umbral-au/ninja-capture), branch `main` |
+| Published release | [Axio Capture v0.1.1](https://github.com/umbral-au/ninja-capture/releases/tag/v0.1.1) |
+| Update feed | `https://github.com/umbral-au/ninja-capture/releases/latest/download/latest.json`, declared in `src-tauri/tauri.conf.json` under `plugins.updater` |
 | Updater signing key | Private: `~/.tauri/axio-capture.key` on the owner's Mac (no password); backed up as a note in Proton Pass, vault **Umbra**, "axio-capture updater signing key"; set as repository secret `TAURI_SIGNING_PRIVATE_KEY`. Public half is in `tauri.conf.json`. **Losing the private key means no installed copy can ever update again.** |
 | Code-signing identity | `Developer ID Application: KIAN PHILIP WATKINS (N7447R8KW2)` in the owner's login Keychain; verified September 5 signed build, expires September 6, 2031. The Apple Silicon 0.1.1 candidate is notarized/stapled through the reviewed one-off release workflow. CI still has no Developer ID certificate secrets; its macOS outputs require replacement or separate signing/notarization. |
 | Installed copy | `/Applications/Axio Capture.app` on the owner's Mac, a local signed build of 0.1.0 |
@@ -39,11 +34,11 @@ Apache-2.0, public from day one.
 ## How to work on it
 
 ```bash
-cd brands/axio/repos/axio-capture
-pnpm install                    # esbuild approval is in pnpm-workspace.yaml (pnpm 10+)
-pnpm app                        # dev: Vite + debug build; app lives in the menu bar
-cd src-tauri && cargo test && cargo clippy --all-targets && cargo fmt -- --check
-pnpm typecheck && pnpm build    # frontend
+pnpm install --frozen-lockfile
+pnpm lint && pnpm typecheck && pnpm test && pnpm build
+python3 scripts/check-release.py
+(cd src-tauri && cargo fmt -- --check && cargo check --locked && \
+  cargo clippy --all-targets --locked -- -D warnings && cargo test --locked)
 ```
 
 A running app takes a second launch as a command: `axio-capture` starts a
@@ -65,21 +60,33 @@ stale `/Volumes/dmg.*` mount, eject it or pass `--bundles app`.
 
 ## How to release
 
-1. Bump `version` in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`,
-   `package.json`; add a `CHANGELOG.md` entry; commit and push.
-2. `git tag -a vX.Y.Z -m "Axio Capture X.Y.Z" && git push origin vX.Y.Z`.
-3. `.github/workflows/release.yml` builds macOS (aarch64, x86_64), Windows
-   and Linux (Ubuntu 24.04), signs the updater artifacts, and opens a
-   **draft** release with `latest.json`. About eight minutes.
-4. Publish: `gh release edit vX.Y.Z --draft=false --latest --notes-file …`.
-   Installed apps poll `releases/latest`, so the draft is invisible until
-   this step.
-5. In the control plane: move `brands/axio/workspace.lock` to the release
-   commit, commit and push the workspace, then move the gitlink, note the
-   release in `docs/changelog.md`, commit and push.
+Keep both GitHub redirects intact. Existing v0.1.1 installations use
+`umbra-me/axio-capture` and earlier download links use `umbra-ninja/capture`.
+Reusing either repository path would break those links. Check
+`releases/latest/download/latest.json` and the signed payloads through
+both previous addresses and the current one. Keep the Axio Capture
+application identifier, settings location and updater verification key.
 
-Re-tagging is acceptable only while the release is still a draft; that is
-how the two CI fixes on the way to 0.1.0 were handled.
+1. Match the version across `package.json`, `src-tauri/tauri.conf.json`,
+   `src-tauri/Cargo.toml` and the app entry in `src-tauri/Cargo.lock`.
+   Start the changelog with `## X.Y.Z (unreleased)`. The workflow uses
+   the text up to the next version heading as the draft body. Check the
+   intended tag locally with `python3 scripts/check-release.py vX.Y.Z`.
+2. After review and packaging approval, tag the checked commit and push
+   only that tag. The [release workflow](../.github/workflows/release.yml)
+   prepares a draft with both Mac architectures, Windows, Linux,
+   updater signatures and `latest.json`.
+3. Complete Developer ID signing, notarisation and stapling for the
+   final Mac bundles and disk images. [Check the portable archives](#portable-updater-archive-acceptance).
+   Sign the final updater bytes and refresh the matching feed entries
+   whenever a package changes.
+4. Check each installer’s product, version, platform, architecture,
+   format, digest and applicable signatures. Verify install, upgrade
+   from v0.1.1, refusal and cancellation on isolated hosts. Include the
+   legacy update URL used by existing copies.
+5. Publish the reviewed draft only after approval. Verify the public
+   feed and assets against the reviewed files, then exercise the
+   installed update path. Record delivery and runtime results separately.
 
 ## Architecture in one screen
 
@@ -94,12 +101,19 @@ Read `AGENTS.md` for the module map. The shape:
   position then size after creation pushes the top edge off-screen on
   macOS), raised to screen-saver level to cover the menu bar. Revealed only
   once the page has drawn the frozen screen.
-- **Editor** (`src/editor/main.ts`): an immutable `shapes` array re-rendered
-  onto the bitmap; undo is a stack of snapshots; blur pixelates whatever is
-  already composited under it. Closing destroys the window; the capture
-  survives in `AppState`.
+- **Editor** (`src/editor/main.ts`) draws the bitmap and annotations from
+  undoable snapshots. Redact covers whole image pixels before any Blur
+  samples them and again above the finished annotations. A drag belongs
+  to one pointer. It blocks all four editor exports until release or
+  cancellation. Closing keeps the original crop and editable history in
+  memory for the current capture. Replacing the image replaces both.
+  A display scale change can happen without a window resize. The editor
+  watches both and refits the preview and active text box while keeping
+  the canvas bitmap at its original dimensions.
 - **IPC** (`commands.rs`, `src/shared/ipc.ts`): images cross as raw bytes,
-  never base64; export takes a raw PNG body with the action in a header.
+  never base64. Export takes a raw PNG body with the action in a header.
+  The editor fetches draft metadata first and requests matching PNG bytes
+  by capture ID. A stale close cannot attach edits to a different image.
 - **Settings** (`settings.rs`): one JSON file, `#[serde(default)]` on every
   field. `apply_system` pushes the login item and the Dock policy.
   `commit` registers a new hotkey before writing the file and puts the old
@@ -128,7 +142,10 @@ Read `AGENTS.md` for the module map. The shape:
   `src-tauri/Info.plist` plus the initial activation policy set on `App`
   in `setup` (tao applies it after setup, so a runtime call there is
   overwritten).
-- **Close destroys.** Hidden windows lingered; the owner wanted them gone.
+- **Close destroys the window.** Manual and successful automatic closes
+  store the draft before destroying the webview. No draft file is written.
+  On macOS, yield focus through AppKit when Capture is still active. If a
+  selection interrupted editing, cancelling it restores that editor.
 - **Signed with an Apple Development identity.** macOS ties the Screen
   Recording grant to the code signature; an ad-hoc signature changes every
   build and silently loses the grant while the toggle still looks on.
@@ -138,6 +155,29 @@ Read `AGENTS.md` for the module map. The shape:
   new grant up.
 
 ## What is proven and what is not
+
+**Unreleased editor check.** `pnpm test` exercises pointer ownership,
+cancellation, keyboard repeats, undo, retry and render order with mocked
+canvas and native calls. For pixel acceptance, use two fictional crops
+that differ only inside the same mask. Add an arrow outside the mask.
+Try Copy and Save mid-drag, release, then export each crop with fresh
+commands. Decode the clipboard images and PNGs. Require identical RGBA
+across all four results, solid opaque pixels throughout the mask and
+unchanged pixels outside the mask and arrow. Repeat with Blur intersecting
+the mask in both drawing orders. On an isolated host also verify focus
+return, cancelled selection, denied writes and retry without recapture.
+After manual close and each automatic close, type into the original
+window without clicking it. Reopen the editor, check the mask before
+export, undo and redo it, and compare the reopened output pixel for pixel.
+Opening a new image must start with no marks or undo history.
+
+**Display scale check.** Move the editor from 2× to 1× and back at a fixed
+window size. A 1280 × 640 image in a 1100 × 604 stage should occupy
+640 × 320, then 1068 × 534, then 640 × 320 CSS pixels. Compare the saved
+PNGs pixel for pixel. Repeat with unfinished text and check that it
+stays editable at the same image coordinates.
+
+### Historical release checks
 
 Proven on the owner's Apple Silicon Mac: capture, overlay placement,
 permission recovery, editor tools, settings, real close, menu-bar mode,
@@ -166,7 +206,7 @@ gates. See the dated change-set receipt for exact provenance.
 4. Then the roadmap the product was started for, roughly in this order:
    window and full-screen capture; the MCP server and CLI mirror; the
    structured sidecar and model-ready output profile; accessibility-tree
-   capture with numbered markers; redaction before handoff; an event stream;
+   capture with numbered markers; automatic redaction before handoff; an event stream;
    recording; uploaders with ShareX `.sxcu` compatibility. The first-party
    upload destination question from ADR 0016 (Worker or Compose service on
    the VPS) comes back with the uploaders.

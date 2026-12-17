@@ -8,7 +8,7 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindo
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 use crate::capture;
-use crate::state::{AppState, Capture, ScreenGeometry};
+use crate::state::{AppState, Capture, FocusTarget, ScreenGeometry};
 
 pub const EDITOR_LABEL: &str = "editor";
 const OVERLAY_PREFIX: &str = "overlay-";
@@ -47,7 +47,7 @@ pub fn begin_capture(app: AppHandle) {
             Ok(screens) => screens,
             Err(error) => {
                 state.capturing.store(false, Ordering::SeqCst);
-                restore_editor(&app);
+                restore_focus(&app);
                 app.dialog()
                     .message(format!(
                         "{error:#}\n\nOn macOS, allow Axio Capture under System Settings → Privacy & Security → Screen Recording."
@@ -64,6 +64,8 @@ pub fn begin_capture(app: AppHandle) {
 
         let handle = app.clone();
         let result = app.run_on_main_thread(move || {
+            #[cfg(target_os = "macos")]
+            unhide(&handle);
             for geometry in geometries {
                 if let Err(error) = open_overlay(&handle, geometry) {
                     eprintln!("axio-capture: overlay window {}: {error}", geometry.index);
@@ -191,20 +193,48 @@ pub fn finish(app: &AppHandle) {
     state.capturing.store(false, Ordering::SeqCst);
 }
 
-pub fn restore_editor(app: &AppHandle) {
-    let state = app.state::<AppState>();
-    if state.editor_was_visible.swap(false, Ordering::SeqCst) {
-        if let Some(editor) = app.get_webview_window(EDITOR_LABEL) {
-            let _ = editor.show();
-            let _ = editor.set_focus();
-        }
+#[cfg(target_os = "macos")]
+fn unhide(app: &AppHandle) {
+    if objc2_app_kit::NSRunningApplication::currentApplication().isHidden() {
+        let _ = app.show();
     }
+}
+
+pub fn restore_focus(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let state = handle.state::<AppState>();
+        if state.capturing.load(Ordering::SeqCst) {
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        let active = objc2_app_kit::NSRunningApplication::currentApplication().isActive();
+        #[cfg(not(target_os = "macos"))]
+        let active = false;
+        match state.dismissal_focus(active) {
+            FocusTarget::Editor => {
+                if let Some(editor) = handle.get_webview_window(EDITOR_LABEL) {
+                    let _ = editor.show();
+                    let _ = editor.set_focus();
+                }
+            }
+            FocusTarget::PreviousApp => {
+                // Closing the last window of an accessory app leaves it active.
+                // Let AppKit select the previous app without forcing it forward.
+                #[cfg(target_os = "macos")]
+                let _ = handle.hide();
+            }
+            FocusTarget::Unchanged => {}
+        }
+    });
 }
 
 /// Open the editor on the current capture, or tell an existing one to reload.
 pub fn show_editor(app: &AppHandle) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
+        #[cfg(target_os = "macos")]
+        unhide(&handle);
         if let Some(window) = handle.get_webview_window(EDITOR_LABEL) {
             let _ = window.show();
             let _ = window.unminimize();
@@ -229,10 +259,7 @@ pub fn show_editor(app: &AppHandle) {
         match built {
             Ok(window) => {
                 let this = window.clone();
-                // Closing really closes: the window is destroyed and its
-                // annotations with it. The capture itself stays in memory, so
-                // "Open editor" in the tray brings it back clean. The app
-                // keeps running from the tray (see `ExitRequested` in lib.rs).
+                // close_editor retains the draft in memory before destroying the window.
                 window.on_window_event(move |event| match event {
                     // Dropping an image file onto the editor opens it.
                     tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
@@ -243,6 +270,7 @@ pub fn show_editor(app: &AppHandle) {
                     // With no window left, drop back to a menu-bar-only app.
                     tauri::WindowEvent::Destroyed => {
                         let app = this.app_handle().clone();
+                        restore_focus(&app);
                         std::thread::spawn(move || {
                             std::thread::sleep(Duration::from_millis(100));
                             let mode = app.state::<AppState>().settings().dock_icon;
@@ -277,7 +305,7 @@ pub fn open_file(app: &AppHandle, path: &std::path::Path) {
     match capture::load_file(path) {
         Ok(png) => {
             let state = app.state::<AppState>();
-            *state.capture.lock().expect("capture lock") = Some(Capture { png });
+            *state.capture.lock().expect("capture lock") = Some(Capture::new(png));
             show_editor(app);
         }
         Err(error) => {

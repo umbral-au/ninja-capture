@@ -135,7 +135,7 @@ pub fn overlay_show(window: WebviewWindow) -> Result<(), String> {
 #[tauri::command]
 pub fn overlay_cancel(app: AppHandle) {
     overlay::finish(&app);
-    overlay::restore_editor(&app);
+    overlay::restore_focus(&app);
 }
 
 /// A selection in the overlay's own CSS-pixel space.
@@ -175,7 +175,7 @@ pub async fn overlay_confirm(
     };
 
     let png = capture::encode_png(&cropped).map_err(|e| format!("{e:#}"))?;
-    *state.capture.lock().map_err(|e| e.to_string())? = Some(Capture { png: png.clone() });
+    *state.capture.lock().map_err(|e| e.to_string())? = Some(Capture::new(png.clone()));
 
     overlay::finish(&app);
     state.editor_was_visible.store(false, Ordering::SeqCst);
@@ -190,6 +190,7 @@ pub async fn overlay_confirm(
         AfterCapture::Save => (false, true),
         AfterCapture::CopySave => (true, true),
     };
+    overlay::restore_focus(&app);
     let mut summary = Vec::new();
     if copy {
         export::copy(&png).map_err(|e| format!("{e:#}"))?;
@@ -213,20 +214,55 @@ pub async fn overlay_confirm(
     Ok(())
 }
 
-/// The current capture for the editor, as PNG bytes.
+#[derive(Serialize)]
+pub struct EditorDraft {
+    id: u64,
+    draft: Option<String>,
+}
+
 #[tauri::command]
-pub fn editor_image(state: State<'_, AppState>) -> Result<Response, String> {
+pub fn editor_draft(state: State<'_, AppState>) -> Result<Option<EditorDraft>, String> {
+    let current = state.capture.lock().map_err(|e| e.to_string())?;
+    Ok(current.as_ref().map(|capture| EditorDraft {
+        id: capture.id,
+        draft: capture.draft.clone(),
+    }))
+}
+
+/// Never pair the marks of one capture with another capture's pixels.
+#[tauri::command]
+pub fn editor_image(state: State<'_, AppState>, capture_id: u64) -> Result<Response, String> {
     let capture = state.capture.lock().map_err(|e| e.to_string())?;
     let capture = capture
         .as_ref()
-        .ok_or_else(|| "no capture yet".to_string())?;
+        .filter(|c| c.id == capture_id)
+        .ok_or_else(|| "The capture changed".to_string())?;
     Ok(Response::new(capture.png.clone()))
+}
+
+#[tauri::command]
+pub fn close_editor(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    capture_id: Option<u64>,
+    draft: Option<String>,
+) -> Result<(), String> {
+    if window.label() != overlay::EDITOR_LABEL {
+        return Err("Only the editor can close a draft".into());
+    }
+    if let Some(id) = capture_id {
+        let mut current = state.capture.lock().map_err(|e| e.to_string())?;
+        let capture = current.as_mut().ok_or("No capture")?;
+        capture.save_draft(id, draft)?;
+    }
+    window.destroy().map_err(|e| e.to_string())
 }
 
 #[derive(Serialize)]
 pub struct ExportResult {
     pub action: String,
     pub path: Option<String>,
+    pub close: bool,
 }
 
 /// Raw PNG body from the editor's canvas; `x-axio-action` selects `copy`,
@@ -234,11 +270,7 @@ pub struct ExportResult {
 /// `save-as` (native dialog, which may replace the file the user picks).
 /// Async so the dialog and the disk never block the main thread.
 #[tauri::command]
-pub async fn export_png(
-    app: AppHandle,
-    window: WebviewWindow,
-    request: Request<'_>,
-) -> Result<ExportResult, String> {
+pub async fn export_png(app: AppHandle, request: Request<'_>) -> Result<ExportResult, String> {
     let settings = app.state::<AppState>().settings();
     let action = request
         .headers()
@@ -262,25 +294,25 @@ pub async fn export_png(
             Ok(ExportResult {
                 action,
                 path: Some(path.display().to_string()),
+                close: false,
             })
         }
         "copy" => {
             export::copy(&png).map_err(|e| format!("{e:#}"))?;
-            if settings.close_on_copy {
-                let _ = window.close();
-            }
-            Ok(ExportResult { action, path: None })
+            Ok(ExportResult {
+                action,
+                path: None,
+                close: settings.close_on_copy,
+            })
         }
         "save" => {
             let (width, height) = export::png_dimensions(&png);
             let path =
                 export::save_new(&png, &settings, width, height).map_err(|e| format!("{e:#}"))?;
-            if settings.close_on_save {
-                let _ = window.close();
-            }
             Ok(ExportResult {
                 action,
                 path: Some(path.display().to_string()),
+                close: settings.close_on_save,
             })
         }
         "save-as" => {
@@ -309,16 +341,15 @@ pub async fn export_png(
                 return Ok(ExportResult {
                     action: "cancelled".into(),
                     path: None,
+                    close: false,
                 });
             };
             let path = chosen.into_path().map_err(|e| e.to_string())?;
             export::save(&png, &path).map_err(|e| format!("{e:#}"))?;
-            if settings.close_on_save {
-                let _ = window.close();
-            }
             Ok(ExportResult {
                 action,
                 path: Some(path.display().to_string()),
+                close: settings.close_on_save,
             })
         }
         "reveal" => {
@@ -328,6 +359,7 @@ pub async fn export_png(
             Ok(ExportResult {
                 action,
                 path: Some(dir.display().to_string()),
+                close: false,
             })
         }
         other => Err(format!("unknown export action {other}")),

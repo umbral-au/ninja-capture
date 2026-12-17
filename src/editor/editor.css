@@ -63,7 +63,7 @@ button {
   cursor: pointer;
 }
 
-button:hover {
+button:enabled:hover {
   background: rgba(255, 255, 255, 0.06);
 }
 
@@ -77,11 +77,12 @@ button.primary {
   color: #fff;
 }
 
-button.primary:hover {
+button.primary:enabled:hover {
   background: #8d72ff;
 }
 
-button:disabled {
+button:disabled,
+input:disabled {
   opacity: 0.4;
   cursor: default;
 }
@@ -91,6 +92,16 @@ button:disabled {
 #redo {
   width: 32px;
   padding: 0;
+}
+
+#tools [data-tool="redact"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+  padding: 0 9px;
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .swatch {
@@ -103,7 +114,7 @@ button:disabled {
   border: 2px solid transparent;
 }
 
-.swatch:hover {
+.swatch:enabled:hover {
   background: var(--c);
 }
 

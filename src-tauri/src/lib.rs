@@ -80,7 +80,9 @@ pub fn run() {
             commands::overlay_show,
             commands::overlay_cancel,
             commands::overlay_confirm,
+            commands::editor_draft,
             commands::editor_image,
+            commands::close_editor,
             commands::export_png,
             commands::app_info,
             commands::get_settings,
@@ -101,10 +103,12 @@ pub fn run() {
             }
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = &event {
-                // Dock icon click: reopen the editor if a capture exists.
-                if let Some(window) = app.get_webview_window(overlay::EDITOR_LABEL) {
-                    let _ = window.show();
-                    let _ = window.set_focus();
+                let state = app.state::<state::AppState>();
+                if !state.capturing.load(std::sync::atomic::Ordering::SeqCst)
+                    && (app.get_webview_window(overlay::EDITOR_LABEL).is_some()
+                        || state.capture.lock().is_ok_and(|capture| capture.is_some()))
+                {
+                    overlay::show_editor(app);
                 }
             }
             #[cfg(not(target_os = "macos"))]

@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 
 export interface AppInfo {
   version: string;
@@ -34,6 +35,7 @@ export interface Settings {
 export interface ExportResult {
   action: "copy" | "save" | "save-as" | "handoff" | "reveal" | "cancelled";
   path: string | null;
+  close?: boolean;
 }
 
 export type ExportAction = "copy" | "save" | "save-as" | "handoff" | "reveal";
@@ -76,6 +78,21 @@ export function pickSaveDir(): Promise<string | null> {
 
 export function startCapture(): Promise<void> {
   return invoke("start_capture");
+}
+
+export function editorDraft(): Promise<{ id: number; draft: string | null } | null> {
+  return invoke("editor_draft");
+}
+
+export function onEditorClose(close: () => Promise<void>) {
+  return getCurrentWindow().onCloseRequested((event) => {
+    event.preventDefault();
+    return close();
+  });
+}
+
+export function closeEditor(captureId: number | null, draft: string | null): Promise<void> {
+  return invoke("close_editor", { captureId, draft });
 }
 
 export function overlayShow(): Promise<void> {

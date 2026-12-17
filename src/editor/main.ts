@@ -5,11 +5,14 @@
 import { listen } from "@tauri-apps/api/event";
 import {
   appInfo,
+  closeEditor,
+  editorDraft,
   exportAction,
   exportPng,
   fetchBitmap,
   getSettings,
   namingTokens,
+  onEditorClose,
   pickSaveDir,
   previewFileName,
   setSettings,
@@ -18,15 +21,13 @@ import {
   type Settings,
 } from "../shared/ipc";
 
-type Tool = "arrow" | "line" | "rect" | "ellipse" | "pen" | "highlight" | "text" | "step" | "blur";
-
 interface Stroke {
   color: string;
   width: number;
 }
 
 interface BoxShape extends Stroke {
-  kind: "arrow" | "line" | "rect" | "ellipse" | "blur";
+  kind: "arrow" | "line" | "rect" | "ellipse" | "blur" | "redact";
   x1: number;
   y1: number;
   x2: number;
@@ -53,16 +54,7 @@ interface StepShape extends Stroke {
 }
 
 type Shape = BoxShape | PathShape | TextShape | StepShape;
-
-function isBox(shape: Shape): shape is BoxShape {
-  return (
-    shape.kind === "arrow" ||
-    shape.kind === "line" ||
-    shape.kind === "rect" ||
-    shape.kind === "ellipse" ||
-    shape.kind === "blur"
-  );
-}
+type Tool = Shape["kind"];
 
 const TOOL_KEYS: Record<string, Tool> = {
   a: "arrow",
@@ -74,6 +66,7 @@ const TOOL_KEYS: Record<string, Tool> = {
   t: "text",
   n: "step",
   b: "blur",
+  d: "redact",
 };
 
 const $ = <T extends HTMLElement>(id: string): T => {
@@ -93,12 +86,15 @@ const widthInput = $<HTMLInputElement>("width");
 const customColor = $<HTMLInputElement>("custom-color");
 const ctx = canvas.getContext("2d")!;
 const offscreen = document.createElement("canvas");
+const outputs = ["copy", "save", "save-as", "handoff"] as const;
 
 let bitmap: ImageBitmap | null = null;
+let captureId: number | null = null;
+let loadVersion = 0;
 let shapes: Shape[] = [];
 let history: Shape[][] = [];
 let future: Shape[][] = [];
-let draft: Shape | null = null;
+let draft: { pointerId: number; shape: BoxShape | PathShape } | null = null;
 let tool: Tool = "arrow";
 let color = "#ff3b30";
 let strokeWidth = 4;
@@ -119,10 +115,9 @@ function normalize(shape: BoxShape): { x: number; y: number; w: number; h: numbe
 
 function toImage(event: PointerEvent | MouseEvent): { x: number; y: number } {
   const rect = canvas.getBoundingClientRect();
-  const scale = canvas.width / rect.width;
   return {
-    x: Math.max(0, Math.min(canvas.width, (event.clientX - rect.left) * scale)),
-    y: Math.max(0, Math.min(canvas.height, (event.clientY - rect.top) * scale)),
+    x: Math.max(0, Math.min(canvas.width, (event.clientX - rect.left) * canvas.width / rect.width)),
+    y: Math.max(0, Math.min(canvas.height, (event.clientY - rect.top) * canvas.height / rect.height)),
   };
 }
 
@@ -247,6 +242,17 @@ function drawShape(shape: Shape): void {
       ctx.fillText(String(shape.n), shape.x, shape.y + radius * 0.05);
       break;
     }
+    case "redact": {
+      if (shape.x1 === shape.x2 || shape.y1 === shape.y2) break;
+      // Cover every touched image pixel. Fractional edges would blend with the source.
+      const left = Math.floor(Math.min(shape.x1, shape.x2));
+      const top = Math.floor(Math.min(shape.y1, shape.y2));
+      const right = Math.ceil(Math.max(shape.x1, shape.x2));
+      const bottom = Math.ceil(Math.max(shape.y1, shape.y2));
+      ctx.fillStyle = "#121413";
+      ctx.fillRect(left, top, right - left, bottom - top);
+      break;
+    }
     case "blur": {
       const { x, y, w, h } = normalize(shape);
       if (w < 1 || h < 1) {
@@ -266,7 +272,7 @@ function drawShape(shape: Shape): void {
       ctx.imageSmoothingEnabled = false;
       ctx.drawImage(offscreen, 0, 0, sw, sh, x, y, w, h);
       ctx.imageSmoothingEnabled = true;
-      if (draft === shape) {
+      if (draft?.shape === shape) {
         ctx.strokeStyle = "rgba(255,255,255,0.8)";
         ctx.lineWidth = unit;
         ctx.setLineDash([4 * unit, 4 * unit]);
@@ -285,8 +291,17 @@ function render(): void {
   ctx.globalCompositeOperation = "source-over";
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(bitmap, 0, 0);
-  for (const shape of shapes) drawShape(shape);
-  if (draft) drawShape(draft);
+  const layers = draft ? [...shapes, draft.shape] : shapes;
+  const masks = layers.filter((shape) => shape.kind === "redact");
+  // Blur samples the canvas. Mask first so it cannot spread covered pixels
+  // outside a redaction, then finish with solid masks above every annotation.
+  if (masks.length && layers.some((shape) => shape.kind === "blur")) {
+    for (const mask of masks) drawShape(mask);
+  }
+  for (const shape of layers) {
+    if (shape.kind !== "redact") drawShape(shape);
+  }
+  for (const mask of masks) drawShape(mask);
 }
 
 /** Size the canvas element to fit the stage without exceeding 1:1 pixels. */
@@ -300,44 +315,104 @@ function fit(): void {
   const scale = Math.min(1, availW / naturalW, availH / naturalH);
   canvas.style.width = `${Math.max(1, Math.floor(naturalW * scale))}px`;
   canvas.style.height = `${Math.max(1, Math.floor(naturalH * scale))}px`;
+  positionText();
+}
+
+// Moving a window between displays can change its scale without a resize.
+// Each query stops matching when we leave its scale, so watch the new one.
+function watchDisplayScale(): void {
+  const resolution = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+  resolution.addEventListener("change", () => {
+    fit();
+    watchDisplayScale();
+  }, { once: true });
 }
 
 // ---------- history ----------
+
+interface Draft {
+  marks: Shape[];
+  frames: number[][];
+  current: number;
+}
+
+// Undo snapshots share immutable shapes. Store even a long pen stroke just once.
+function serializeDraft(): string | null {
+  if (!shapes.length && !history.length && !future.length) return null;
+  const indices = new Map<Shape, number>();
+  const frames = [...history, shapes, ...future].map(frame => frame.map(shape => {
+    if (!indices.has(shape)) indices.set(shape, indices.size);
+    return indices.get(shape)!;
+  }));
+  return JSON.stringify({ marks: [...indices.keys()], frames, current: history.length } satisfies Draft);
+}
+
+function restoreDraft(serialized: string): void {
+  const saved: Draft = JSON.parse(serialized);
+  const frames = saved.frames.map(frame => frame.map(i => {
+    const mark = saved.marks[i];
+    if (!mark) throw new Error("Missing annotation");
+    return mark;
+  }));
+  const current = frames[saved.current];
+  if (!current) throw new Error("Missing draft");
+  shapes = current;
+  history = frames.slice(0, saved.current);
+  future = frames.slice(saved.current + 1);
+}
+
+async function closeDraft(): Promise<void> {
+  cancelDraft();
+  finishText();
+  try {
+    await closeEditor(captureId, serializeDraft());
+  } catch (error) {
+    setStatus(`Could not close. Your edits are still here. ${String(error)}`);
+  }
+}
 
 function snapshot(): void {
   history.push(shapes.slice());
   future = [];
   if (history.length > 200) history.shift();
-  updateHistoryButtons();
 }
 
 function undo(): void {
+  if (draft || busy) return;
   const previous = history.pop();
   if (!previous) return;
   future.push(shapes);
   shapes = previous;
   render();
-  updateHistoryButtons();
+  updateActions();
+  setStatus("Undone");
 }
 
 function redo(): void {
+  if (draft || busy) return;
   const next = future.pop();
   if (!next) return;
   history.push(shapes);
   shapes = next;
   render();
-  updateHistoryButtons();
+  updateActions();
+  setStatus("Redone");
 }
 
-function updateHistoryButtons(): void {
-  $<HTMLButtonElement>("undo").disabled = history.length === 0;
-  $<HTMLButtonElement>("redo").disabled = future.length === 0;
+function updateActions(): void {
+  const locked = !bitmap || busy || draft !== null;
+  $<HTMLButtonElement>("undo").disabled = locked || history.length === 0;
+  $<HTMLButtonElement>("redo").disabled = locked || future.length === 0;
+  $<HTMLButtonElement>("clear").disabled = locked || shapes.length === 0;
+  for (const id of outputs) $<HTMLButtonElement>(id).disabled = locked;
 }
 
 function commit(shape: Shape): void {
   snapshot();
   shapes = [...shapes, shape];
   render();
+  updateActions();
+  setStatus(shape.kind === "redact" ? "Redaction applied. Check the image before exporting." : "Ready");
 }
 
 // ---------- tools ----------
@@ -360,7 +435,12 @@ function setTool(next: Tool): void {
   tool = next;
   document.querySelectorAll<HTMLButtonElement>("#tools button").forEach((button) => {
     button.classList.toggle("active", button.dataset.tool === next);
+    button.setAttribute("aria-pressed", String(button.dataset.tool === next));
   });
+  $("colors").querySelectorAll<HTMLButtonElement | HTMLInputElement>("button, input").forEach((control) => {
+    control.disabled = next === "redact";
+  });
+  widthInput.disabled = next === "redact";
   canvas.className = `tool-${next}`;
   rememberPrefs();
 }
@@ -383,7 +463,7 @@ function constrain(shape: BoxShape, shift: boolean): void {
   if (!shift) return;
   const dx = shape.x2 - shape.x1;
   const dy = shape.y2 - shape.y1;
-  if (shape.kind === "rect" || shape.kind === "ellipse" || shape.kind === "blur") {
+  if (shape.kind !== "line" && shape.kind !== "arrow") {
     const side = Math.max(Math.abs(dx), Math.abs(dy));
     shape.x2 = shape.x1 + Math.sign(dx || 1) * side;
     shape.y2 = shape.y1 + Math.sign(dy || 1) * side;
@@ -396,14 +476,14 @@ function constrain(shape: BoxShape, shift: boolean): void {
 }
 
 canvas.addEventListener("pointerdown", (event) => {
-  if (!bitmap || event.button !== 0) return;
+  if (!bitmap || draft || busy || event.button !== 0) return;
   const p = toImage(event);
   if (tool === "text") {
     if (textAnchor) {
       finishText();
       return;
     }
-    beginText(p, event);
+    beginText(p);
     return;
   }
   finishText();
@@ -412,80 +492,89 @@ canvas.addEventListener("pointerdown", (event) => {
     return;
   }
   canvas.setPointerCapture(event.pointerId);
-  if (tool === "pen" || tool === "highlight") {
-    draft = { kind: tool, points: [p.x, p.y], color, width: strokeWidth };
-  } else {
-    draft = { kind: tool, x1: p.x, y1: p.y, x2: p.x, y2: p.y, color, width: strokeWidth };
-  }
+  draft = {
+    pointerId: event.pointerId,
+    shape: tool === "pen" || tool === "highlight"
+      ? { kind: tool, points: [p.x, p.y], color, width: strokeWidth }
+      : { kind: tool, x1: p.x, y1: p.y, x2: p.x, y2: p.y, color, width: strokeWidth },
+  };
+  updateActions();
+  setStatus("Finish drawing before exporting. Esc cancels this mark.");
   render();
 });
 
-canvas.addEventListener("pointermove", (event) => {
-  const current = draft;
-  if (!current) return;
+function extendMark(current: BoxShape | PathShape, event: PointerEvent): void {
   const p = toImage(event);
-  switch (current.kind) {
-    case "pen":
-    case "highlight":
-      current.points.push(p.x, p.y);
-      break;
-    case "arrow":
-    case "line":
-    case "rect":
-    case "ellipse":
-    case "blur":
-      current.x2 = p.x;
-      current.y2 = p.y;
-      constrain(current, event.shiftKey);
-      break;
-    default:
-      return;
-  }
-  render();
-});
-
-function endDraft(): void {
-  if (!draft) return;
-  const finished = draft;
-  draft = null;
-  if (finished.kind === "pen" || finished.kind === "highlight") {
-    commit(finished);
-    return;
-  }
-  if (!isBox(finished)) return;
-  const { w, h } = normalize(finished);
-  const isLine = finished.kind === "line" || finished.kind === "arrow";
-  if ((isLine && Math.hypot(w, h) >= 3) || (!isLine && w >= 3 && h >= 3)) {
-    commit(finished);
+  if ("points" in current) {
+    current.points.push(p.x, p.y);
   } else {
-    render();
+    current.x2 = p.x;
+    current.y2 = p.y;
+    constrain(current, event.shiftKey);
   }
 }
 
-canvas.addEventListener("pointerup", (event) => {
-  if (event.button !== 0) return;
-  endDraft();
-});
-
-canvas.addEventListener("pointercancel", () => {
-  draft = null;
+canvas.addEventListener("pointermove", (event) => {
+  if (draft?.pointerId !== event.pointerId) return;
+  extendMark(draft.shape, event);
   render();
 });
 
+canvas.addEventListener("pointerup", (event) => {
+  if (event.button !== 0 || draft?.pointerId !== event.pointerId) return;
+  const finished = draft.shape;
+  draft = null;
+  if ("points" in finished) {
+    commit(finished);
+    return;
+  }
+  extendMark(finished, event);
+  const { w, h } = normalize(finished);
+  const isLine = finished.kind === "line" || finished.kind === "arrow";
+  const validBox = finished.kind === "redact" ? w > 0 && h > 0 : Math.min(w, h) >= 3;
+  if (isLine ? Math.hypot(w, h) >= 3 : validBox) {
+    commit(finished);
+  } else {
+    updateActions();
+    setStatus("Mark too small. Drag to draw.");
+    render();
+  }
+});
+
+function cancelDraft(): void {
+  if (!draft) return;
+  draft = null;
+  updateActions();
+  setStatus("Mark cancelled");
+  render();
+}
+
+for (const type of ["pointercancel", "lostpointercapture"] as const) {
+  canvas.addEventListener(type, (event) => {
+    if (draft?.pointerId === event.pointerId) cancelDraft();
+  });
+}
+window.addEventListener("blur", cancelDraft);
+
 // ---------- text ----------
 
-function beginText(p: { x: number; y: number }, event: PointerEvent): void {
+function beginText(p: { x: number; y: number }): void {
   textAnchor = p;
-  const rect = canvas.getBoundingClientRect();
-  const cssScale = rect.width / canvas.width;
   textInput.hidden = false;
   textInput.value = "";
-  textInput.style.left = `${event.clientX - rect.left + canvas.offsetLeft}px`;
-  textInput.style.top = `${event.clientY - rect.top + canvas.offsetTop}px`;
-  textInput.style.fontSize = `${fontSize(strokeWidth) * cssScale}px`;
   textInput.style.color = color;
-  autosizeText();
+  positionText();
   textInput.focus();
+}
+
+function positionText(): void {
+  if (!textAnchor) return;
+  const rect = canvas.getBoundingClientRect();
+  const scale = rect.width / canvas.width;
+  textInput.style.left = `${canvas.offsetLeft + textAnchor.x * scale}px`;
+  textInput.style.top = `${canvas.offsetTop + textAnchor.y * rect.height / canvas.height}px`;
+  textInput.style.fontSize = `${fontSize(strokeWidth) * scale}px`;
+  autosizeText();
 }
 
 function autosizeText(): void {
@@ -544,7 +633,6 @@ function setStatus(text: string, path?: string | null): void {
 
 async function toPng(): Promise<Blob> {
   finishText();
-  draft = null;
   render();
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("encode failed"))), "image/png");
@@ -552,11 +640,18 @@ async function toPng(): Promise<Blob> {
 }
 
 async function doExport(action: ExportAction): Promise<void> {
-  if (!bitmap || busy) return;
+  if (!bitmap || busy || draft) return;
+  const sourceId = captureId;
   busy = true;
+  updateActions();
   setStatus(action === "copy" ? "Copying…" : "Saving…");
   try {
     const result = await exportPng(await toPng(), action);
+    if (sourceId !== captureId) return;
+    if (result.close) {
+      await closeDraft();
+      return;
+    }
     switch (result.action) {
       case "copy":
         setStatus("Copied to clipboard");
@@ -575,36 +670,61 @@ async function doExport(action: ExportAction): Promise<void> {
         setStatus("Done");
     }
   } catch (error) {
-    setStatus(`Failed: ${String(error)}`);
+    if (sourceId === captureId) setStatus(`Failed: ${String(error)}`);
   } finally {
     busy = false;
+    updateActions();
   }
 }
 
 // ---------- loading ----------
 
 async function load(): Promise<void> {
+  const version = ++loadVersion;
+  let saved;
   try {
-    const next = await fetchBitmap("editor_image");
-    bitmap?.close();
-    bitmap = next;
+    saved = await editorDraft();
   } catch {
-    empty.hidden = false;
-    wrap.hidden = true;
+    if (version === loadVersion && bitmap) setStatus("Could not check for a new capture");
     return;
   }
-  resetForBitmap();
-  setStatus("Captured");
+  if (version !== loadVersion || !saved || saved.id === captureId) return;
+  bitmap?.close();
+  bitmap = null;
+  captureId = null;
+  wrap.hidden = true;
+  updateActions();
+  try {
+    const next = await fetchBitmap("editor_image", { captureId: saved.id });
+    if (version !== loadVersion) {
+      next.close();
+      return;
+    }
+    bitmap = next;
+    captureId = saved.id;
+    resetForBitmap(saved.draft);
+    setStatus(saved.draft ? "Draft restored" : "Captured");
+  } catch {
+    if (version !== loadVersion) return;
+    bitmap?.close();
+    bitmap = null;
+    captureId = null;
+    empty.hidden = false;
+    wrap.hidden = true;
+    updateActions();
+    setStatus("Could not load the capture");
+  }
 }
 
-function resetForBitmap(): void {
+function resetForBitmap(saved: string | null = null): void {
   if (!bitmap) return;
   shapes = [];
   history = [];
   future = [];
   draft = null;
   cancelText();
-  updateHistoryButtons();
+  if (saved) restoreDraft(saved);
+  updateActions();
   canvas.width = bitmap.width;
   canvas.height = bitmap.height;
   unit = Math.max(1, Math.min(3, Math.round(bitmap.width / 1400)));
@@ -628,11 +748,7 @@ customColor.addEventListener("input", () => setColor(customColor.value));
 widthInput.addEventListener("input", () => {
   strokeWidth = Number(widthInput.value);
   rememberPrefs();
-  if (textAnchor) {
-    const rect = canvas.getBoundingClientRect();
-    textInput.style.fontSize = `${fontSize(strokeWidth) * (rect.width / canvas.width)}px`;
-    autosizeText();
-  }
+  positionText();
 });
 $("undo").addEventListener("click", undo);
 $("redo").addEventListener("click", redo);
@@ -642,11 +758,12 @@ $("clear").addEventListener("click", () => {
   snapshot();
   shapes = [];
   render();
+  updateActions();
+  setStatus("Annotations cleared");
 });
-$("copy").addEventListener("click", () => void doExport("copy"));
-$("save").addEventListener("click", () => void doExport("save"));
-$("handoff").addEventListener("click", () => void doExport("handoff"));
-$("save-as").addEventListener("click", () => void doExport("save-as"));
+for (const action of outputs) {
+  $(action).addEventListener("click", () => void doExport(action));
+}
 $("new-capture").addEventListener("click", () => void startCapture());
 
 window.addEventListener("keydown", (event) => {
@@ -662,18 +779,15 @@ window.addEventListener("keydown", (event) => {
     redo();
   } else if (mod && key === "c") {
     event.preventDefault();
-    void doExport("copy");
+    if (!event.repeat) void doExport("copy");
   } else if (mod && key === "s") {
     event.preventDefault();
-    void doExport(event.shiftKey ? "save-as" : "save");
+    if (!event.repeat) void doExport(event.shiftKey ? "save-as" : "save");
   } else if (mod && key === "n") {
     event.preventDefault();
     void startCapture();
   } else if (event.key === "Escape") {
-    if (draft) {
-      draft = null;
-      render();
-    }
+    cancelDraft();
   } else if (!mod && !event.altKey) {
     const next = TOOL_KEYS[key];
     if (next) {
@@ -684,6 +798,7 @@ window.addEventListener("keydown", (event) => {
 });
 
 window.addEventListener("resize", fit);
+watchDisplayScale();
 window.addEventListener("dragover", (event) => event.preventDefault());
 window.addEventListener("drop", (event) => {
   // Only reaches here outside Tauri (a plain browser during development);
@@ -692,6 +807,8 @@ window.addEventListener("drop", (event) => {
   const file = event.dataTransfer?.files[0];
   if (!file || !file.type.startsWith("image/")) return;
   void createImageBitmap(file).then((next) => {
+    ++loadVersion;
+    captureId = null;
     bitmap?.close();
     bitmap = next;
     resetForBitmap();
@@ -841,7 +958,7 @@ function applyShortcutHint(shortcut: string): void {
 }
 
 async function main(): Promise<void> {
-  updateHistoryButtons();
+  updateActions();
   let initialTool: Tool = "arrow";
   let initialColor = "#ff3b30";
   try {
@@ -864,7 +981,18 @@ async function main(): Promise<void> {
   setTool(initialTool);
   setColor(initialColor);
   try {
-    await listen("capture-new", () => void load());
+    await onEditorClose(async () => {
+      if (busy) return;
+      busy = true;
+      updateActions();
+      try {
+        await closeDraft();
+      } finally {
+        busy = false;
+        updateActions();
+      }
+    });
+    await listen("capture-new", load);
     await listen("open-settings", () => openSettings());
   } catch {
     // Outside Tauri there is no event bridge.

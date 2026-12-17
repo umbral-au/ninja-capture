@@ -1,13 +1,21 @@
 // @vitest-environment jsdom
 import html from "../index.html?raw";
-import { beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import * as ipc from "../src/shared/ipc";
 
-vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn().mockResolvedValue(() => {}) }));
+let reload: () => Promise<void>;
+let requestClose: () => Promise<void>;
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: async (name: string, handler: () => Promise<void>) => {
+    if (name === "capture-new") reload = handler;
+    return () => {};
+  },
+}));
 vi.mock("../src/shared/ipc", () => ({
   appInfo: vi.fn(), exportAction: vi.fn(), exportPng: vi.fn(), fetchBitmap: vi.fn(),
   getSettings: vi.fn(), namingTokens: vi.fn(), pickSaveDir: vi.fn(),
   previewFileName: vi.fn(), setSettings: vi.fn(), startCapture: vi.fn(),
+  editorDraft: vi.fn(), closeEditor: vi.fn(), onEditorClose: vi.fn(),
 }));
 const settings: ipc.Settings = {
   after_capture: "edit", close_on_copy: true, close_on_save: false, save_dir: null,
@@ -18,15 +26,34 @@ const settings: ipc.Settings = {
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const status = () => element("status-text").textContent;
 const click = (id: string) => element(id).click();
+const resolutions = new Map<string, EventTarget>();
+function moveToScale(scale: number) {
+  const old = resolutions.get(`(resolution: ${window.devicePixelRatio}dppx)`);
+  vi.stubGlobal("devicePixelRatio", scale);
+  old?.dispatchEvent(new Event("change"));
+}
+const context = {
+  setTransform: vi.fn(), clearRect: vi.fn(), drawImage: vi.fn(), save: vi.fn(), restore: vi.fn(),
+  strokeRect: vi.fn(), setLineDash: vi.fn(), fillStyle: "", fillRect: vi.fn(),
+};
 beforeAll(async () => {
+  vi.stubGlobal("matchMedia", (query: string) => {
+    const events = new EventTarget();
+    resolutions.set(query, events);
+    return events;
+  });
+  vi.mocked(ipc.editorDraft).mockResolvedValue({ id: 1, draft: null });
+  vi.mocked(ipc.onEditorClose).mockImplementation(async (handler) => {
+    requestClose = handler;
+    return () => {};
+  });
   document.documentElement.innerHTML = html;
-  const context = { setTransform: vi.fn(), clearRect: vi.fn(), drawImage: vi.fn(), save: vi.fn(), restore: vi.fn() };
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as never);
   vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(callback => callback(new Blob(["fixture png"], { type: "image/png" })));
   vi.mocked(ipc.fetchBitmap).mockResolvedValue({ width: 128, height: 128, close: vi.fn() } as unknown as ImageBitmap);
   vi.mocked(ipc.getSettings).mockResolvedValue(settings);
   vi.mocked(ipc.setSettings).mockResolvedValue(settings);
-  vi.mocked(ipc.appInfo).mockResolvedValue({ version: "0.1.1", shortcut: "Alt+F9", save_dir: "/captures", default_save_dir: "/captures", settings_path: "/fixture/settings.json" });
+  vi.mocked(ipc.appInfo).mockResolvedValue({ version: "0.2.0", shortcut: "Alt+F9", save_dir: "/captures", default_save_dir: "/captures", settings_path: "/fixture/settings.json" });
   vi.mocked(ipc.namingTokens).mockResolvedValue([]);
   vi.mocked(ipc.previewFileName).mockResolvedValue("/captures/example.png");
   await import("../src/editor/main");
@@ -81,4 +108,275 @@ test("cancelled settings are not persisted; rejected settings stay editable", as
   await vi.waitFor(() => expect(status()).toBe("Settings saved"));
   expect(element("settings").hidden).toBe(true);
   expect(ipc.setSettings).toHaveBeenLastCalledWith(expect.objectContaining({ skip_move_prompt: true, check_updates: true }));
+});
+
+describe("drawing and exporting", () => {
+  let captureId = 1;
+  const canvas = () => element<HTMLCanvasElement>("canvas");
+  const exports = ["copy", "save", "save-as", "handoff"];
+  const key = (key: string, options: KeyboardEventInit = {}) =>
+    window.dispatchEvent(new KeyboardEvent("keydown", { key, cancelable: true, ...options }));
+  const pointer = (type: string, x: number, y: number, pointerId = 1) =>
+    canvas().dispatchEvent(new PointerEvent(type, { pointerId, clientX: x, clientY: y, button: 0 }));
+
+  beforeEach(async () => {
+    vi.mocked(ipc.closeEditor).mockReset().mockResolvedValue(undefined);
+    vi.mocked(ipc.editorDraft).mockResolvedValue({ id: ++captureId, draft: null });
+    element("status-text").textContent = "";
+    await reload();
+    expect(status()).toBe("Captured");
+    canvas().setPointerCapture = vi.fn();
+    canvas().getBoundingClientRect = () => new DOMRect(0, 0, 64, 80);
+    vi.mocked(canvas().toBlob).mockClear();
+    vi.mocked(ipc.exportPng).mockImplementation(async (_, action) => ({ action, path: null }));
+    context.fillRect.mockClear();
+    key("r");
+  });
+
+  describe("moving between displays", () => {
+    beforeEach(() => {
+      const stage = element("stage");
+      const width = vi.spyOn(stage, "clientWidth", "get").mockReturnValue(140);
+      const height = vi.spyOn(stage, "clientHeight", "get").mockReturnValue(180);
+      const image = canvas();
+      image.getBoundingClientRect = () =>
+        new DOMRect(0, 0, parseFloat(image.style.width), parseFloat(image.style.height));
+      window.dispatchEvent(new Event("resize"));
+      return () => {
+        width.mockRestore();
+        height.mockRestore();
+        if (window.devicePixelRatio !== 1) moveToScale(1);
+      };
+    });
+
+    test("refits the preview without resizing or redrawing the bitmap", () => {
+      const image = canvas();
+      expect(image.style.width).toBe("108px");
+      context.drawImage.mockClear();
+      moveToScale(2);
+      expect([image.style.width, image.style.height]).toEqual(["64px", "64px"]);
+      moveToScale(1.5);
+      expect(image.style.width).toBe("85px");
+      moveToScale(1);
+      expect(image.style.width).toBe("108px");
+      expect([image.width, image.height]).toEqual([128, 128]);
+      expect(context.drawImage).not.toHaveBeenCalled();
+    });
+
+    test("keeps unfinished text anchored to the same image pixel", () => {
+      key("t");
+      pointer("pointerdown", 54, 27);
+      const input = element<HTMLTextAreaElement>("text-input");
+      input.value = "Clipped";
+      moveToScale(2);
+      expect([input.style.left, input.style.top]).toEqual(["32px", "16px"]);
+      expect(input.style.fontSize).toBe("11px");
+      expect(input.value).toBe("Clipped");
+      expect(input.hidden).toBe(false);
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    });
+  });
+
+  test("closing and reopening restores the mask before export and keeps undo and redo", async () => {
+    key("d");
+    pointer("pointerdown", 4, 6);
+    pointer("pointerup", 22, 31);
+    pointer("pointerdown", 31, 38);
+    pointer("pointerup", 50, 55);
+    click("undo");
+    await requestClose();
+    expect(ipc.closeEditor).toHaveBeenCalledWith(captureId, expect.any(String));
+    const saved = vi.mocked(ipc.closeEditor).mock.calls[0]![1];
+    // A recreated webview has no cached image. Exercise loading from scratch.
+    vi.mocked(ipc.editorDraft).mockResolvedValue({ id: ++captureId, draft: saved });
+    context.fillRect.mockClear();
+    await reload();
+    expect(status()).toBe("Draft restored");
+    expect(context.fillRect).toHaveBeenCalledExactlyOnceWith(8, 9, 36, 41);
+    click("redo");
+    expect(context.fillRect).toHaveBeenLastCalledWith(62, 60, 38, 28);
+    click("undo");
+    context.fillRect.mockClear();
+    click("copy");
+    await vi.waitFor(() => expect(status()).toBe("Copied to clipboard"));
+    expect(context.fillRect).toHaveBeenCalledExactlyOnceWith(8, 9, 36, 41);
+  });
+
+  test("reopening the current image keeps edits and a new capture starts clean", async () => {
+    key("d");
+    pointer("pointerdown", 4, 6);
+    pointer("pointerup", 22, 31);
+    vi.mocked(ipc.fetchBitmap).mockClear();
+    await reload();
+    expect(ipc.fetchBitmap).not.toHaveBeenCalled();
+    expect(element<HTMLButtonElement>("undo").disabled).toBe(false);
+    vi.mocked(ipc.editorDraft).mockResolvedValue({ id: ++captureId, draft: null });
+    await reload();
+    expect(status()).toBe("Captured");
+    expect(element<HTMLButtonElement>("undo").disabled).toBe(true);
+    context.fillRect.mockClear();
+    click("save");
+    await vi.waitFor(() => expect(status()).toBe("Saved"));
+    expect(context.fillRect).not.toHaveBeenCalled();
+  });
+
+  test.each(["copy", "save", "save-as"] as const)("successful %s can close with an editable draft", async action => {
+    key("d");
+    pointer("pointerdown", 4, 6);
+    pointer("pointerup", 22, 31);
+    vi.mocked(ipc.exportPng).mockResolvedValueOnce({ action, path: null, close: true });
+    click(action);
+    await vi.waitFor(() => expect(ipc.closeEditor).toHaveBeenCalledWith(captureId, expect.stringContaining("redact")));
+  });
+
+  test("a rejected close leaves the draft editable and retryable", async () => {
+    key("d");
+    pointer("pointerdown", 4, 6);
+    pointer("pointerup", 22, 31);
+    vi.mocked(ipc.closeEditor).mockRejectedValueOnce(new Error("unavailable"));
+    await requestClose();
+    expect(status()).toContain("Could not close");
+    expect(element<HTMLButtonElement>("undo").disabled).toBe(false);
+    await requestClose();
+    expect(ipc.closeEditor).toHaveBeenCalledTimes(2);
+  });
+
+  test("a late export cannot close the replacement capture", async () => {
+    let complete!: () => void;
+    vi.mocked(ipc.exportPng).mockImplementationOnce(() => new Promise(resolve => {
+      complete = () => resolve({ action: "save", path: "first.png", close: true });
+    }));
+    click("save");
+    await vi.waitFor(() => expect(ipc.exportPng).toHaveBeenCalledOnce());
+    vi.mocked(ipc.editorDraft).mockResolvedValue({ id: ++captureId, draft: null });
+    await reload();
+    expect(status()).toBe("Captured");
+    complete();
+    await vi.waitFor(() => expect(element<HTMLButtonElement>("copy").disabled).toBe(false));
+    expect(ipc.closeEditor).not.toHaveBeenCalled();
+    expect(status()).toBe("Captured");
+  });
+
+  test("a damaged draft never displays or exports the bare original", async () => {
+    vi.mocked(ipc.editorDraft).mockResolvedValue({ id: ++captureId, draft: '{"frames":[[0]],"current":0,"marks":[]}' });
+    context.drawImage.mockClear();
+    await reload();
+    expect(status()).toBe("Could not load the capture");
+    expect(element("canvas-wrap").hidden).toBe(true);
+    expect(context.drawImage).not.toHaveBeenCalled();
+    key("c", { metaKey: true });
+    expect(canvas().toBlob).not.toHaveBeenCalled();
+  });
+
+  test("an interrupted reopen request keeps the current edits", async () => {
+    key("d");
+    pointer("pointerdown", 4, 6);
+    pointer("pointerup", 22, 31);
+    vi.mocked(ipc.editorDraft).mockRejectedValueOnce(new Error("interrupted"));
+    await reload();
+    expect(element("canvas-wrap").hidden).toBe(false);
+    await requestClose();
+    expect(ipc.closeEditor).toHaveBeenCalledWith(captureId, expect.stringContaining("redact"));
+  });
+
+  test("a drag blocks all outputs until a fresh command, including held shortcuts", async () => {
+    pointer("pointerdown", 4, 6);
+    pointer("pointermove", 20, 24);
+    for (const id of exports) expect.soft(element<HTMLButtonElement>(id).disabled).toBe(true);
+    key("c", { metaKey: true });
+    key("s", { ctrlKey: true });
+    key("s", { metaKey: true, shiftKey: true });
+    exports.forEach(click);
+    await Promise.resolve();
+    expect(canvas().toBlob).not.toHaveBeenCalled();
+    expect(ipc.exportPng).not.toHaveBeenCalled();
+
+    pointer("pointerup", 20, 24);
+    expect(element<HTMLButtonElement>("undo").disabled).toBe(false);
+    for (const id of exports) expect(element<HTMLButtonElement>(id).disabled).toBe(false);
+    key("c", { metaKey: true, repeat: true });
+    key("s", { ctrlKey: true, repeat: true });
+    expect(canvas().toBlob).not.toHaveBeenCalled();
+    key("s", { ctrlKey: true, shiftKey: true });
+    await vi.waitFor(() => expect(ipc.exportPng).toHaveBeenCalledExactlyOnceWith(expect.any(Blob), "save-as"));
+  });
+
+  test.each(["Escape", "pointercancel", "lostpointercapture"])("%s drops only the active mark", (type) => {
+    pointer("pointerdown", 4, 6);
+    pointer("pointermove", 20, 24);
+    pointer("pointerup", 20, 24, 2);
+    expect(element<HTMLButtonElement>("copy").disabled).toBe(true);
+    if (type === "Escape") key(type);
+    else pointer(type, 20, 24);
+    pointer("pointerup", 20, 24);
+    expect(element<HTMLButtonElement>("copy").disabled).toBe(false);
+    expect(element<HTMLButtonElement>("undo").disabled).toBe(true);
+    expect(canvas().toBlob).not.toHaveBeenCalled();
+  });
+
+  test("Redact rounds out both axes, commits the release point and survives undo, redo and retry", async () => {
+    key("d");
+    expect(canvas().classList.contains("tool-redact")).toBe(true);
+    pointer("pointerdown", 45.25, 51);
+    pointer("pointermove", 24, 30);
+    key("c", { ctrlKey: true });
+    expect(canvas().toBlob).not.toHaveBeenCalled();
+    pointer("pointerup", 5.25, 11);
+    expect(context.fillRect).toHaveBeenLastCalledWith(10, 17, 81, 65);
+    click("undo");
+    expect(status()).not.toContain("Redaction applied");
+    context.fillRect.mockClear();
+    click("copy");
+    await vi.waitFor(() => expect(status()).toBe("Copied to clipboard"));
+    expect(context.fillRect).not.toHaveBeenCalled();
+    click("redo");
+    expect(status()).not.toContain("Copied");
+    vi.mocked(ipc.exportPng).mockRejectedValueOnce(new Error("Disk full"));
+    click("save");
+    await vi.waitFor(() => expect(status()).toContain("Disk full"));
+    context.fillRect.mockClear();
+    click("copy");
+    await vi.waitFor(() => expect(status()).toBe("Copied to clipboard"));
+    expect(context.fillRect).toHaveBeenLastCalledWith(10, 17, 81, 65);
+  });
+
+  test("a second drag cannot undo a committed mask or export it by accident", () => {
+    key("d");
+    pointer("pointerdown", 4, 6);
+    pointer("pointerup", 22, 31);
+    pointer("pointerdown", 30, 35);
+    key("z", { ctrlKey: true });
+    click("clear");
+    window.dispatchEvent(new Event("blur"));
+    expect(element<HTMLButtonElement>("undo").disabled).toBe(false);
+    expect(element<HTMLButtonElement>("redo").disabled).toBe(true);
+    expect(element<HTMLButtonElement>("copy").disabled).toBe(false);
+    expect(context.fillRect).toHaveBeenLastCalledWith(8, 9, 36, 41);
+    expect(canvas().toBlob).not.toHaveBeenCalled();
+  });
+
+  test.each([true, false])("Blur samples masked pixels and leaves a solid surface (draw Blur first: %s)", async (blurFirst) => {
+    const redact = document.querySelector<HTMLButtonElement>('[data-tool="redact"]')!;
+    const fills: string[] = [];
+    context.fillRect.mockImplementation(() => fills.push(context.fillStyle));
+    for (const blur of [blurFirst, !blurFirst]) {
+      if (blur) key("b");
+      else redact.click();
+      expect(element<HTMLInputElement>("custom-color").disabled).toBe(!blur);
+      expect(element<HTMLInputElement>("width").disabled).toBe(!blur);
+      pointer("pointerdown", 4, 6);
+      pointer("pointerup", blur ? 52 : 28, 42);
+    }
+    context.fillRect.mockClear();
+    context.drawImage.mockClear();
+    fills.length = 0;
+    click("handoff");
+    await vi.waitFor(() => expect(status()).toContain("Attachment ready"));
+    expect(fills).toEqual(["#121413", "#121413"]);
+    const [under, over] = context.fillRect.mock.invocationCallOrder;
+    const [, sample, paint] = context.drawImage.mock.invocationCallOrder;
+    expect(under).toBeLessThan(sample!);
+    expect(over).toBeGreaterThan(paint!);
+    context.fillRect.mockReset();
+  });
 });
