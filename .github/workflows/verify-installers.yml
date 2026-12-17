@@ -1,0 +1,302 @@
+name: Verify Capture 0.1.1 to 0.2.0
+
+on:
+  push:
+    branches: [verify-capture-installers]
+    paths: [.github/workflows/verify-installers.yml]
+
+permissions: {}
+
+jobs:
+  verify:
+    if: github.repository == 'umbral-au/ninja-capture'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    # GitHub requires push access to read drafts. Only the GET step receives
+    # the built-in token. No checkout, installer uploads or signing secrets.
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: macos-latest, kind: mac-arm}
+          - {runner: macos-15-intel, kind: mac-intel}
+          - {runner: windows-latest, kind: nsis}
+          - {runner: windows-latest, kind: msi}
+          - {runner: ubuntu-24.04, kind: linux}
+    env:
+      KIND: ${{ matrix.kind }}
+    steps:
+      - name: Verify release identity and package hashes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PINS: |
+            {
+              "0.1.1": {
+                "id": 383195465,
+                "files": {
+                  "Axio.Capture-0.1.1-1.x86_64.rpm": "18acd5e9cdc562f529b3c0e22c67c753d61d3431958b9e18a4220661de83368a",
+                  "Axio.Capture_0.1.1_aarch64.dmg": "2e5fc07d4e774c9963bcd32878d62aa83b02a5463c2b78b9a7e1eb82175ce815",
+                  "Axio.Capture_0.1.1_amd64.AppImage": "7ad9d0c4e7aff6ecaccbee82ea319856f2746672ecef41e5d237c292d21e3a78",
+                  "Axio.Capture_0.1.1_amd64.deb": "d478f9f498778f6bfe6c8d0b269958793d40ab3c07529617f7347275f91ec8b5",
+                  "Axio.Capture_0.1.1_x64-setup.exe": "3a7b9606084644fe00a93a0f9d09df1570ec3e0b9ff08ba208a67d49ce8fc7ca",
+                  "Axio.Capture_0.1.1_x64.dmg": "ff2a0573a0ca45dc5ee5cc06139be288b11c14eebe5985c77940d60ff143ee23",
+                  "Axio.Capture_0.1.1_x64_en-US.msi": "ca0da51497a8c272151c3c092d9dbd4fa23a4d960b0fffdd262ca632c70d5057",
+                  "Axio.Capture_aarch64.app.tar.gz": "478b3f282ee3b8ae1f97088cae1d9e1075388c4622e415f081c1cbe72658712e",
+                  "Axio.Capture_x64.app.tar.gz": "9c3909b2e703caee40d5f9a85683259448c8f9245ec1554865b2d75e7969c610"
+                },
+                "installed": {
+                  "rpm": "63b0174a969e26e9abbe1bcce57a2cccd3d701d8d2b6bce47734ab304c8629ce",
+                  "appimage": "0ce8a85b0aa4275b2e5d3b96d4f4391b419fefc70111b0a382b874f019208050",
+                  "deb": "df16bc559a7dd53e5a099ecff8dcb9e2cf799e9806c46153f0b1aa78ae28c471"
+                }
+              },
+              "0.2.0": {
+                "id": 486438994,
+                "files": {
+                  "Axio.Capture-0.2.0-1.x86_64.rpm": "97abd48473b47c603c45be5a931d87354d90697604eab79ad68bef6bf7bbf00f",
+                  "Axio.Capture_0.2.0_aarch64.dmg": "a00041d22db6c782fa8e6073db692ead75e22d48749b1467ea928021aadf159f",
+                  "Axio.Capture_0.2.0_amd64.AppImage": "b8b00f334ffd88081a927d69f9f7746a338309edde77f9a5c9a8a8adda0b85f6",
+                  "Axio.Capture_0.2.0_amd64.deb": "2a3027825d5678b31b72f9a1362a8771304e180aac4a31ca73a942a44b8430d1",
+                  "Axio.Capture_0.2.0_x64-setup.exe": "07dc3f315cc1d24ea209545e1e90a0c314490317a4123d81fe19de44d3ec9e12",
+                  "Axio.Capture_0.2.0_x64.dmg": "5092497e06cd12d8d0ed8b9e3fb519865d1f5b2bb77e3194d62ea7e14dca583b",
+                  "Axio.Capture_0.2.0_x64_en-US.msi": "963b5b0d77ccdcb529a9ad4aa4f6395b661d8859a16be2064115a7521c14f31b",
+                  "Axio.Capture_aarch64.app.tar.gz": "2c9020e175407810d984cc901fae2f6182208221660cbc1180f862f3ae416a7d",
+                  "Axio.Capture_x64.app.tar.gz": "73a32d7aa32eda68ca1257e362af70c03f7a2a136ecada6b999b733971eeb0f6"
+                },
+                "installed": {
+                  "rpm": "6388fb52ce2c2e7d5f9660158b794052ce9cbc9c024d71905dce53c15f00bbf7",
+                  "appimage": "9d644d91c6d80baf26c99adedb6f8265a2e5ff7becb67a652b176fa30a4df7bd",
+                  "deb": "f7d5bbb5b21b5fc057567d451da73584e24ac56eb417c79b041ad46466321374"
+                }
+              }
+            }
+        run: |
+          set -euo pipefail
+          interpreter=python3
+          if [ "$RUNNER_OS" = Windows ]; then interpreter=python; fi
+          "$interpreter" - <<'PY'
+          import hashlib
+          import json
+          import os
+          import pathlib
+          import subprocess
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          pins = json.loads(os.environ["PINS"])
+          root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "installers"
+          root.mkdir()
+          kind = os.environ["KIND"]
+          formats = {
+              "mac-arm": ["Axio.Capture_{v}_aarch64.dmg", "Axio.Capture_aarch64.app.tar.gz"],
+              "mac-intel": ["Axio.Capture_{v}_x64.dmg", "Axio.Capture_x64.app.tar.gz"],
+              "nsis": ["Axio.Capture_{v}_x64-setup.exe"],
+              "msi": ["Axio.Capture_{v}_x64_en-US.msi"],
+              "linux": ["Axio.Capture_{v}_amd64.deb", "Axio.Capture-{v}-1.x86_64.rpm",
+                        "Axio.Capture_{v}_amd64.AppImage"],
+          }
+
+          def api(path, mime):
+              return subprocess.check_output(
+                  ["gh", "api", "--method", "GET", "-H", "Accept: " + mime, f"repos/{repo}/{path}"]
+              )
+
+          # Pin the two releases and every download. Never rely on the latest release alias.
+          for version in ("0.1.1", "0.2.0"):
+              pin = pins[version]
+              release = json.loads(api(f"releases/{pin['id']}", "application/vnd.github+json"))
+              if release["tag_name"] != "v" + version or release["draft"] != (version == "0.2.0"):
+                  raise SystemExit(f"Unexpected release state for {version}")
+              assets = {a["name"]: a for a in release["assets"]}
+              folder = root / version
+              folder.mkdir()
+              for pattern in formats[kind]:
+                  name = pattern.format(v=version)
+                  asset = assets[name]
+                  digest = pin["files"][name]
+                  if asset["digest"] != "sha256:" + digest:
+                      raise SystemExit(f"Asset changed since review: {name}")
+                  data = api(f"releases/assets/{asset['id']}", "application/octet-stream")
+                  if len(data) != asset["size"] or hashlib.sha256(data).hexdigest() != digest:
+                      raise SystemExit(f"Download mismatch: {name}")
+                  (folder / name).write_bytes(data)
+                  print("Verified", name, digest)
+              if kind == "linux":
+                  for package, sha in pin["installed"].items():
+                      (folder / (package + ".sha256")).write_text(sha, encoding="ascii")
+          PY
+
+      - name: Install both disk images and compare updater executables
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/installers"
+          arch=$(uname -m)
+          case "$KIND:$arch" in
+            mac-arm:arm64|mac-intel:x86_64) ;;
+            *) echo "Wrong runner architecture: $arch"; exit 1 ;;
+          esac
+          app='Axio Capture.app'
+          installed="$HOME/Applications/$app"
+          test ! -e "$installed"
+          mkdir -p "$HOME/Applications" volume
+          settings="$HOME/Library/Application Support/me.umbra.axio-capture/settings.json"
+          test ! -e "$settings"
+          printf '%s\n' '{"check_updates":false,"close_on_copy":false}' > fixture.json
+          trap 'if mount | grep -Fq " on $PWD/volume "; then hdiutil detach "$PWD/volume"; fi' EXIT
+          inspect() {
+            local bundle="$1" plist="$1/Contents/Info.plist" exe
+            test "$(plutil -extract CFBundleIdentifier raw "$plist")" = me.umbra.axio-capture
+            test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "$version"
+            exe=$(plutil -extract CFBundleExecutable raw "$plist")
+            test -x "$bundle/Contents/MacOS/$exe"
+            test "$(lipo -archs "$bundle/Contents/MacOS/$exe")" = "$arch"
+          }
+          for version in 0.1.1 0.2.0; do
+            hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$PWD/volume" "$version"/*.dmg
+            inspect "volume/$app"
+            ditto "volume/$app" "$version/$app"
+            hdiutil detach "$PWD/volume"
+            if [ "$version" = 0.2.0 ]; then
+              test -d "$installed"
+              mv "$installed" "$PWD/previous.app"
+            fi
+            mv "$version/$app" "$installed"
+            inspect "$installed"
+            mkdir "$version/archive"
+            tar -xzf "$version"/*.app.tar.gz -C "$version/archive"
+            inspect "$version/archive/$app"
+            cmp "$installed/Contents/MacOS/axio-capture" "$version/archive/$app/Contents/MacOS/axio-capture"
+            if [ "$version" = 0.1.1 ]; then
+              codesign --verify --deep --strict "$installed"
+              mkdir -p "$(dirname "$settings")"
+              cp fixture.json "$settings"
+            else
+              cmp fixture.json "$settings"
+              echo 'Synthetic settings preserved'
+              if codesign --verify --deep --strict "$installed"; then
+                echo 'Strict bundle verification passed'
+              else
+                echo '::warning::Draft failed strict bundle verification. Distribution is blocked.'
+              fi
+            fi
+            echo "Installed $version on $arch and matched the updater executable"
+          done
+
+      - name: Install and upgrade using the same Windows package format
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'installers'
+          $paths = @(
+            'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+            'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+            'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+          )
+          function Get-CaptureRegistration {
+            Get-ItemProperty -Path $paths -ErrorAction SilentlyContinue |
+              Where-Object { $_.DisplayName -eq 'Axio Capture' }
+          }
+          if (Get-CaptureRegistration) { throw 'Expected a clean runner' }
+          $settings = Join-Path $env:APPDATA 'me.umbra.axio-capture\settings.json'
+          if (Test-Path -LiteralPath $settings) { throw 'Expected no settings on this runner' }
+          $fixture = '{"check_updates":false,"close_on_copy":false}'
+          foreach ($version in '0.1.1', '0.2.0') {
+            $file = Get-ChildItem (Join-Path $root $version) -File
+            if ($env:KIND -eq 'msi') {
+              $installer = 'msiexec.exe'
+              $arguments = "/i ""$($file.FullName)"" /qn /norestart"
+            } else {
+              $installer = $file.FullName
+              $arguments = if ($version -eq '0.1.1') { '/S' } else { '/S /UPDATE' }
+            }
+            $result = Start-Process -FilePath $installer -ArgumentList $arguments -Wait -PassThru
+            if ($result.ExitCode -ne 0) { throw "Installer returned $($result.ExitCode)" }
+            $entries = @(Get-CaptureRegistration)
+            if ($entries.Count -ne 1 -or $entries[0].DisplayVersion -notin @($version, "$version.0")) {
+              throw "Expected one Axio Capture $version registration. Found $($entries.DisplayVersion)"
+            }
+            $dirs = @($entries[0].InstallLocation, "$env:LOCALAPPDATA\Axio Capture", "$env:ProgramFiles\Axio Capture")
+            $binary = $dirs | Where-Object { $_ } | ForEach-Object {
+              Get-Item -LiteralPath (Join-Path -Path ($_.Trim('"')) -ChildPath 'axio-capture.exe') -ErrorAction SilentlyContinue
+            } | Select-Object -First 1
+            if (!$binary -or $binary.VersionInfo.ProductVersion -notin @($version, "$version.0")) {
+              throw "Installed executable does not report $version"
+            }
+            $stream = [IO.File]::OpenRead($binary.FullName)
+            try {
+              $reader = [IO.BinaryReader]::new($stream)
+              $stream.Position = 0x3C
+              $stream.Position = $reader.ReadUInt32() + 4
+              if ($reader.ReadUInt16() -ne 0x8664) { throw 'Expected an x64 installation' }
+            } finally {
+              $stream.Dispose()
+            }
+            if ($version -eq '0.2.0' -and $binary.FullName -ne $previous) { throw 'Installation path changed' }
+            $previous = $binary.FullName
+            $payload = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($binary.FullName))
+            if ($version -eq '0.1.1') {
+              $repo = 'umbra-me/axio-capture'
+              [IO.Directory]::CreateDirectory((Split-Path $settings)) | Out-Null
+              [IO.File]::WriteAllText($settings, $fixture)
+            } else {
+              $repo = 'umbral-au/ninja-capture'
+              if ([IO.File]::ReadAllText($settings) -cne $fixture) { throw 'Settings changed' }
+              Write-Host 'Synthetic settings preserved'
+            }
+            if (!$payload.Contains("https://github.com/$repo/releases/latest/download/latest.json")) {
+              throw "Wrong updater address for $version"
+            }
+            Write-Host "Installed $env:KIND $version with one matching product registration"
+          }
+
+      - name: Upgrade DEB, check RPM transaction and replace AppImage
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/installers"
+          sudo apt-get update -qq
+          sudo apt-get install -y rpm squashfs-tools
+          mkdir -p rpm-root/var/lib/rpm portable
+          settings="${XDG_CONFIG_HOME:-$HOME/.config}/me.umbra.axio-capture/settings.json"
+          test ! -e "$settings"
+          printf '%s\n' '{"check_updates":false,"close_on_copy":false}' > fixture.json
+          for version in 0.1.1 0.2.0; do
+            deb=$(realpath "$version"/*.deb)
+            test "$(dpkg-deb -f "$deb" Package)" = axio-capture
+            test "$(dpkg-deb -f "$deb" Version)" = "$version"
+            test "$(dpkg-deb -f "$deb" Architecture)" = amd64
+            sudo apt-get install -y "$deb"
+            test "$(dpkg-query -W -f='${Version}' axio-capture)" = "$version"
+            test -x /usr/bin/axio-capture
+            test "$(sha256sum /usr/bin/axio-capture | cut -d' ' -f1)" = "$(cat "$version/deb.sha256")"
+            ldd /usr/bin/axio-capture > libraries.txt
+            if grep 'not found' libraries.txt; then exit 1; fi
+            if [ "$version" = 0.1.1 ]; then
+              mkdir -p "$(dirname "$settings")"
+              cp fixture.json "$settings"
+            else
+              cmp fixture.json "$settings"
+              echo 'Synthetic settings preserved'
+            fi
+            echo "Installed DEB $version and resolved native libraries"
+
+            # Test the RPM transaction in an isolated database on Ubuntu, without a Fedora runtime.
+            rpmfile=$(realpath "$version"/*.rpm)
+            test "$(rpm -qp --qf '%{VERSION} %{ARCH}' "$rpmfile")" = "$version x86_64"
+            sudo rpm --root "$PWD/rpm-root" --dbpath /var/lib/rpm --nodeps --noscripts -U "$rpmfile"
+            test "$(sudo rpm --root "$PWD/rpm-root" --dbpath /var/lib/rpm -qa --qf '%{VERSION}')" = "$version"
+            test "$(sha256sum rpm-root/usr/bin/axio-capture | cut -d' ' -f1)" = "$(cat "$version/rpm.sha256")"
+            echo "Verified RPM transaction and installed executable for $version"
+
+            install -m 755 "$version"/*.AppImage portable/Axio-Capture.AppImage
+            offset=$(portable/Axio-Capture.AppImage --appimage-offset)
+            unsquashfs -quiet -o "$offset" -d "$version/image" portable/Axio-Capture.AppImage usr/bin/axio-capture
+            test "$(sha256sum "$version/image/usr/bin/axio-capture" | cut -d' ' -f1)" = "$(cat "$version/appimage.sha256")"
+            echo "Verified portable AppImage replacement and executable for $version"
+          done
