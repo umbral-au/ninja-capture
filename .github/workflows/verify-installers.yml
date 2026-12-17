@@ -170,13 +170,15 @@ jobs:
             tar -xzf "$version"/*.app.tar.gz -C "$version/archive"
             inspect "$version/archive/$app"
             cmp "$installed/Contents/MacOS/axio-capture" "$version/archive/$app/Contents/MacOS/axio-capture"
-            # Both versions must be Developer ID signed, notarised and stapled.
+            # Both versions must be Developer ID signed and accepted by Gatekeeper.
             for item in "$installed" "$version/archive/$app"; do
               codesign --verify --deep --strict "$item"
               codesign -dvv "$item" 2>&1 | grep -qx 'TeamIdentifier=N7447R8KW2'
-              xcrun stapler validate "$item"
               spctl --assess --type execute --verbose=4 "$item"
             done
+            # The published 0.1.1 Intel disk image holds an app without its own ticket.
+            xcrun stapler validate "$version/archive/$app"
+            if [ "$version" = 0.2.0 ]; then xcrun stapler validate "$installed"; fi
             xcrun stapler validate "$version"/*.dmg
             spctl --assess --type open --context context:primary-signature --verbose=4 "$version"/*.dmg
             if [ "$version" = 0.1.1 ]; then
