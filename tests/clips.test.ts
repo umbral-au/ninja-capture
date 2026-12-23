@@ -105,6 +105,9 @@ test("what was skipped is counted and explained without saying what it was", asy
   expect(get("clips-state").textContent).toBe("1 copy not kept. The last one looked like a password, key, code or card number.");
   await show([], { skipped: 3, last: "private" });
   expect(get("clips-state").textContent).toBe("3 copies not kept. The last one was marked private by its app.");
+  // macOS does not say which app copied, so this must not either.
+  await show([], { skipped: 1, last: "app" });
+  expect(get("clips-state").textContent).toBe("1 copy not kept. The last one may have come from an app on your list.");
   await show([], { skipped: 2, last: "blocked" });
   expect(get("clips-state").textContent).toContain("System Settings");
 });

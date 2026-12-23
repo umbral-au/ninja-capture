@@ -253,7 +253,8 @@ mod tests {
             }
         );
         let used = state.shelf().add(vec![1], 1);
-        state.shelf().exported(used, Export::Clipboard, 1);
+        let edition = state.shelf().get(used).unwrap().edition();
+        state.shelf().exported(used, edition, Export::Clipboard, 1);
         state.shelf().add(vec![1], 1);
         assert_eq!(
             counts(&state),

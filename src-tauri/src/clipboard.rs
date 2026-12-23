@@ -17,10 +17,10 @@ const SUPPORTED: bool = cfg!(target_os = "macos");
 pub fn apply(app: &AppHandle) {
     let state = app.state::<AppState>();
     let toolkit = state.toolkit();
-    let next = match (SUPPORTED && toolkit.clipboard, toolkit.clipboard_paused) {
-        (false, _) => clips::State::Off,
-        (true, true) => clips::State::Paused,
-        (true, false) => clips::State::On,
+    let next = if SUPPORTED {
+        toolkit.history()
+    } else {
+        clips::State::Off
     };
     let session = state.clips().set(next, &toolkit.clipboard_skip);
     #[cfg(target_os = "macos")]
@@ -131,7 +131,8 @@ pub fn clips_pause(
 }
 
 /// Never read copies from the app this one came from, and forget the ones
-/// that were kept. Answers with the app.
+/// that were kept. When it may be one of several, all of them. Answers with
+/// their names.
 #[tauri::command]
 pub fn clips_exclude(
     app: AppHandle,
@@ -140,19 +141,21 @@ pub fn clips_exclude(
     id: u64,
 ) -> Result<String, String> {
     shelf_only(&window)?;
-    let name = state
-        .clips()
-        .app(id)
-        .ok_or("macOS did not say which app this came from.")?;
+    let apps = state.clips().apps(id);
+    if apps.is_empty() {
+        return Err("macOS did not say which app this came from.".into());
+    }
+    let names = apps.join(" or ");
     let mut toolkit = state.toolkit();
-    toolkit.clipboard_skip.push(name.clone());
+    toolkit.clipboard_skip.extend(apps);
     commands::store_toolkit(&app, toolkit)?;
-    Ok(name)
+    Ok(names)
 }
 
 #[cfg(target_os = "macos")]
 mod mac {
     use std::sync::LazyLock;
+    use std::sync::mpsc::{self, RecvTimeoutError};
     use std::time::Duration;
 
     use objc2_app_kit::{
@@ -174,14 +177,30 @@ mod mac {
             let mut watch = Watch::default();
             let general = NSPasteboard::generalPasteboard();
             while state.clips().is_running(session) {
+                // In this order, so an app that copies and leaves in between
+                // is still noted.
+                let in_front = front();
                 let count = general.changeCount() as i64;
-                if watch.is_new(count) {
+                if let Some(seen) = watch.look(count, in_front) {
                     let skip = state.toolkit().clipboard_skip;
                     // macOS may ask the user first, and the read waits for the
                     // answer. On the main thread that would stop the app. A
                     // thread of its own also frees what AppKit leaves behind.
-                    let copy = std::thread::spawn(move || clips::read(&System, count, &skip));
-                    if let Ok(Some(copy)) = copy.join() {
+                    let (answer, reading) = mpsc::channel();
+                    std::thread::spawn(move || {
+                        let _ = answer.send(clips::read(&System, count, &skip, seen));
+                    });
+                    let copy = loop {
+                        match reading.recv_timeout(EVERY) {
+                            Ok(copy) => break copy,
+                            // The next copy may be made before the answer.
+                            Err(RecvTimeoutError::Timeout) if state.clips().is_running(session) => {
+                                watch.see(front());
+                            }
+                            Err(_) => break None,
+                        }
+                    };
+                    if let Some(copy) = copy {
                         state.clips().record(session, copy, shelf::now());
                         super::changed(&app);
                     }
@@ -190,6 +209,13 @@ mod mac {
                 std::thread::sleep(EVERY);
             }
         });
+    }
+
+    /// The app in front, asked for on a thread of its own: this happens twice
+    /// a second for days, and a thread frees what AppKit leaves behind only
+    /// when it ends.
+    fn front() -> Option<Source> {
+        std::thread::spawn(|| System.source()).join().ok().flatten()
     }
 
     /// The general pasteboard, asked for each time: AppKit has only one.

@@ -18,6 +18,7 @@ pub const KEEP_MS: u64 = 8 * 60 * 60 * 1000;
 pub const FULL: &str = "The shelf is full of captures you have not copied or saved. Copy, save or \
                         remove one first.";
 pub const GONE: &str = "That capture is no longer on the shelf.";
+pub const CHANGED: &str = "The marks changed since this picture was made.";
 pub const UNFINISHED: &str = "Open this capture in the editor first, so its marks are in the \
                               picture.";
 
@@ -41,6 +42,11 @@ pub enum Export {
     File(String),
 }
 
+/// The marks a capture had at one moment. Copying and saving take a while, so
+/// what they report belongs to the marks they started with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Edition(u64);
+
 pub struct Item {
     pub id: u64,
     pub taken: u64,
@@ -51,10 +57,14 @@ pub struct Item {
     finished: Option<Final>,
     pub exports: Exports,
     pub pinned: bool,
+    /// Somebody asked to keep it, so only copying or saving settles it.
+    kept: bool,
     /// When it stopped being work somebody could lose. `None` until then.
     settled: Option<u64>,
     /// Changes with the picture, so a list knows to show it again.
     revision: u64,
+    /// Rises with every change of the marks.
+    edition: u64,
 }
 
 impl Item {
@@ -68,9 +78,15 @@ impl Item {
             finished: None,
             exports: Exports::default(),
             pinned: false,
+            kept: false,
             settled: None,
             revision: 0,
+            edition: 0,
         }
+    }
+
+    pub fn edition(&self) -> Edition {
+        Edition(self.edition)
     }
 
     pub fn revision(&self) -> u64 {
@@ -217,6 +233,7 @@ impl Shelf {
         item.finished = None;
         item.settled = None;
         item.revision += 1;
+        item.edition += 1;
         self.work += 1;
         Ok(())
     }
@@ -239,24 +256,54 @@ impl Shelf {
         Ok(finished)
     }
 
-    /// It was copied or saved, so losing it now loses nothing.
-    pub fn exported(&mut self, id: u64, export: Export, now: u64) {
+    /// The picture for marks the shelf already has. It is made in the
+    /// background, so one that arrives after the marks changed is refused: it
+    /// would bring back the old ones and may lack a cover added since.
+    pub fn keep(
+        &mut self,
+        id: u64,
+        draft: Option<String>,
+        pressed: Result<Final, Refused>,
+    ) -> Result<(), String> {
+        if self.item(id)?.draft != draft {
+            return Err(CHANGED.into());
+        }
+        self.finish(id, draft, pressed).map(drop)
+    }
+
+    /// A copy left the app, whatever becomes of the capture.
+    pub fn left(&mut self, id: u64, export: Export) {
         let Ok(item) = self.item(id) else { return };
         match export {
             Export::Clipboard => item.exports.clipboard = true,
             Export::File(path) => item.exports.files.push(path),
         }
-        item.settled = Some(now);
     }
 
-    /// The editor closed. An untouched capture was let go rather than kept, so
-    /// it may make way for others, but it can still be picked up again.
+    /// Everything asked for was done, so losing it now loses nothing, unless
+    /// marks were added since `edition`.
+    pub fn settle(&mut self, id: u64, edition: Edition, now: u64) {
+        let Ok(item) = self.item(id) else { return };
+        if item.edition() == edition {
+            item.settled = Some(now);
+        }
+    }
+
+    /// It was copied or saved with the marks of `edition`.
+    pub fn exported(&mut self, id: u64, edition: Edition, export: Export, now: u64) {
+        self.left(id, export);
+        self.settle(id, edition, now);
+    }
+
+    /// The editor closed. An untouched capture that nobody ever kept was let
+    /// go, so it may make way for others, but it can still be picked up again.
     pub fn close(&mut self, id: u64, keep: bool, now: u64) {
         if self.open == Some(id) {
             self.open = None;
         }
         if let Ok(item) = self.item(id) {
-            if !keep && item.draft.is_none() && item.settled.is_none() {
+            item.kept |= keep;
+            if !item.kept && item.draft.is_none() && item.settled.is_none() {
                 item.settled = Some(now);
             }
         }
@@ -322,7 +369,7 @@ mod tests {
     /// Taken, copied and closed again.
     fn used(shelf: &mut Shelf, now: u64) -> u64 {
         let id = shelf.add(vec![1], now);
-        shelf.exported(id, Export::Clipboard, now);
+        export(shelf, id, Export::Clipboard, now);
         shelf.close(id, false, now);
         id
     }
@@ -331,6 +378,12 @@ mod tests {
         let id = shelf.add(vec![1], now);
         shelf.close(id, true, now);
         id
+    }
+
+    /// Copied or saved as it is now.
+    fn export(shelf: &mut Shelf, id: u64, export: Export, now: u64) {
+        let edition = shelf.get(id).unwrap().edition();
+        shelf.exported(id, edition, export, now);
     }
 
     fn draw(shelf: &mut Shelf, id: u64) {
@@ -391,7 +444,7 @@ mod tests {
         let taken: Vec<_> = (0..LIMIT).map(|_| unused(&mut shelf, NOW)).collect();
         assert!(!shelf.has_room(NOW + KEEP_MS * 2), "unused work never ages");
         assert_eq!(shelf.items.len(), LIMIT);
-        shelf.exported(taken[4], Export::Clipboard, NOW);
+        export(&mut shelf, taken[4], Export::Clipboard, NOW);
         assert!(shelf.has_room(NOW));
         // Something that slipped in anyway is kept as well.
         shelf.mark(taken[4], Some("more".into())).unwrap();
@@ -406,7 +459,7 @@ mod tests {
         let big = shelf.add(vec![0; MAX_BYTES], NOW);
         shelf.close(big, true, NOW);
         assert!(!shelf.has_room(NOW));
-        shelf.exported(big, Export::Clipboard, NOW);
+        export(&mut shelf, big, Export::Clipboard, NOW);
         assert!(shelf.has_room(NOW));
         let next = shelf.add(vec![1], NOW);
         assert_eq!(ids(&shelf), [next]);
@@ -444,15 +497,85 @@ mod tests {
     }
 
     #[test]
+    fn a_kept_capture_is_not_let_go_by_closing_it_again() {
+        let mut shelf = Shelf::default();
+        let kept = unused(&mut shelf, NOW);
+        // Settings, the Dock and Edit on the shelf all open it again.
+        shelf.open(kept).unwrap();
+        shelf.close(kept, false, NOW);
+        assert!(!shelf.get(kept).unwrap().used());
+        assert!(shelf.at_risk().is_some(), "quitting still warns");
+        shelf.expire(NOW + KEEP_MS * 2);
+        while shelf.has_room(NOW) {
+            unused(&mut shelf, NOW);
+        }
+        assert_eq!(shelf.items.len(), LIMIT);
+        assert!(shelf.get(kept).is_some());
+
+        export(&mut shelf, kept, Export::Clipboard, NOW);
+        assert!(shelf.get(kept).unwrap().used(), "copying it still counts");
+        assert!(shelf.has_room(NOW));
+    }
+
+    /// The editor sends the picture behind the next capture. By then somebody
+    /// may have opened this one again and covered something.
+    #[test]
+    fn a_late_picture_never_brings_back_older_marks() {
+        let mut shelf = Shelf::default();
+        let id = shelf.add(vec![1], NOW);
+        let uncovered = || Ok(Final::fixture(b"uncovered"));
+        shelf.mark(id, Some("arrow".into())).unwrap();
+        shelf.mark(id, Some(COVERED.into())).unwrap();
+        assert!(shelf.keep(id, Some("arrow".into()), uncovered()).is_err());
+        let item = shelf.get(id).unwrap();
+        assert_eq!(item.draft.as_deref(), Some(COVERED));
+        assert!(item.finished().is_none());
+
+        draw(&mut shelf, id);
+        for late in [Some("arrow".into()), None] {
+            assert!(shelf.keep(id, late, uncovered()).is_err());
+            let item = shelf.get(id).unwrap();
+            assert_eq!(item.finished().unwrap().png(), covered());
+        }
+    }
+
+    #[test]
+    fn a_picture_for_the_marks_as_they_are_is_kept() {
+        let mut shelf = Shelf::default();
+        let id = shelf.add(vec![1], NOW);
+        shelf.mark(id, Some(COVERED.into())).unwrap();
+        let pressed = press(covered(), (12, 8), Some(COVERED));
+        shelf.keep(id, Some(COVERED.into()), pressed).unwrap();
+        assert_eq!(shelf.get(id).unwrap().finished().unwrap().png(), covered());
+    }
+
+    #[test]
+    fn marks_added_while_a_copy_is_made_are_still_work() {
+        let mut shelf = Shelf::default();
+        let id = shelf.add(vec![1], NOW);
+        for marks in ["arrow", "arrow and cover"] {
+            let copying = shelf.get(id).unwrap().edition();
+            shelf.mark(id, Some(marks.into())).unwrap();
+            shelf.exported(id, copying, Export::Clipboard, NOW);
+            let item = shelf.get(id).unwrap();
+            assert!(!item.used(), "the copy has no {marks}");
+            assert!(item.exports.clipboard, "but it did leave");
+            assert!(shelf.at_risk().is_some());
+        }
+        export(&mut shelf, id, Export::Clipboard, NOW);
+        assert_eq!(shelf.at_risk(), None);
+    }
+
+    #[test]
     fn marks_added_after_copying_are_work_again() {
         let mut shelf = Shelf::default();
         let id = shelf.add(vec![1], NOW);
         assert!(shelf.at_risk().is_some());
-        shelf.exported(id, Export::Clipboard, NOW);
+        export(&mut shelf, id, Export::Clipboard, NOW);
         assert_eq!(shelf.at_risk(), None);
         shelf.mark(id, Some("arrow".into())).unwrap();
         assert!(shelf.at_risk().is_some());
-        shelf.exported(id, Export::Clipboard, NOW);
+        export(&mut shelf, id, Export::Clipboard, NOW);
         shelf.mark(id, Some("arrow".into())).unwrap();
         assert_eq!(shelf.at_risk(), None, "nothing changed since");
         shelf.toggle_pin(id).unwrap();
@@ -466,7 +589,7 @@ mod tests {
         let first = unused(&mut shelf, NOW);
         unused(&mut shelf, NOW);
         let agreed = shelf.at_risk();
-        shelf.exported(first, Export::Clipboard, NOW);
+        export(&mut shelf, first, Export::Clipboard, NOW);
         shelf.remove(first).unwrap();
         assert_eq!(shelf.at_risk(), agreed);
         unused(&mut shelf, NOW);
@@ -504,8 +627,13 @@ mod tests {
     fn what_already_left_is_remembered_with_the_capture() {
         let mut shelf = Shelf::default();
         let id = shelf.add(vec![1], NOW);
-        shelf.exported(id, Export::File("/captures/one.png".into()), NOW);
-        shelf.exported(id, Export::Clipboard, NOW);
+        export(
+            &mut shelf,
+            id,
+            Export::File("/captures/one.png".into()),
+            NOW,
+        );
+        export(&mut shelf, id, Export::Clipboard, NOW);
         draw(&mut shelf, id);
         let exports = &shelf.get(id).unwrap().exports;
         assert!(exports.clipboard);

@@ -30,7 +30,7 @@ const clear = get<HTMLButtonElement>("clear-clips");
 const SKIPPED: Record<Exclude<ClipSkip, "blocked">, string> = {
   private: "was marked private by its app",
   remote: "came from another device",
-  app: "came from an app on your list",
+  app: "may have come from an app on your list",
   "not-text": "was not text",
   "too-long": "was longer than 20,000 characters",
   secret: "looked like a password, key, code or card number",

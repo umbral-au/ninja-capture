@@ -11,6 +11,9 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 
+use crate::clips;
+use crate::settings::with_rollback;
+
 const SCHEMA: u32 = 1;
 
 /// Everything here is off until somebody turns it on.
@@ -72,6 +75,85 @@ impl Toolkit {
             .collect();
         self
     }
+
+    /// What the clipboard history should be doing.
+    pub fn history(&self) -> clips::State {
+        match (self.clipboard, self.clipboard_paused) {
+            (false, _) => clips::State::Off,
+            (true, true) => clips::State::Paused,
+            (true, false) => clips::State::On,
+        }
+    }
+
+    /// These settings with only what `next` forbids the clipboard history.
+    fn restricted(&self, next: &Self) -> Self {
+        let mut held = self.clone();
+        held.clipboard &= next.clipboard;
+        held.clipboard_paused |= next.clipboard_paused;
+        held.clipboard_skip.extend(next.clipboard_skip.clone());
+        held.tidy()
+    }
+
+    /// What a restart undoes when these settings are in force instead of
+    /// `previous` and could not be written down.
+    fn unsaved(&self, previous: &Self) -> Option<&'static str> {
+        if self.history() != previous.history() {
+            return Some(match self.history() {
+                clips::State::Off => "Clipboard history is off, but only until Capture restarts.",
+                _ => "Clipboard history is paused, but only until Capture restarts.",
+            });
+        }
+        (self.clipboard && self != previous).then_some(
+            "Copies from the apps you added are not kept, but only until Capture restarts.",
+        )
+    }
+}
+
+/// Follow `next`. `apply` puts settings to work in this process, `bind` gives
+/// the shelf its shortcut and `persist` writes the file. Both of those can
+/// fail, so what `next` forbids the clipboard history comes first and stays.
+/// Whatever it would allow waits until everything else has worked.
+pub fn commit(
+    previous: &Toolkit,
+    next: &Toolkit,
+    mut apply: impl FnMut(&Toolkit),
+    mut bind: impl FnMut(Option<&str>) -> Result<(), String>,
+    mut persist: impl FnMut(&Toolkit) -> Result<(), String>,
+) -> Result<(), String> {
+    // The file may have been edited by hand since it was tidied.
+    let previous = &previous.clone().tidy();
+    let held = previous.restricted(next);
+    let restricts = held != *previous;
+    if restricts {
+        apply(&held);
+    }
+    let explain = |error: String| match held.unsaved(previous) {
+        Some(unsaved) => format!("{error}. {unsaved}"),
+        None => error,
+    };
+
+    let rebinds = next.shelf_shortcut != previous.shelf_shortcut;
+    if let Err(refused) = bind(next.shelf_shortcut.as_deref()) {
+        if rebinds {
+            // The restrictions have to outlast this process all the same.
+            return Err(match restricts.then(|| persist(&held)) {
+                Some(Err(error)) => explain(format!("{refused}; {error}")),
+                _ => refused,
+            });
+        }
+        // It did not work before either, and the tray opens the shelf as well.
+        eprintln!("axio-capture: {refused}");
+    }
+    if let Err(error) = persist(next) {
+        let rollback = if rebinds {
+            bind(previous.shelf_shortcut.as_deref())
+        } else {
+            Ok(())
+        };
+        return Err(explain(with_rollback(error, rollback)));
+    }
+    apply(next);
+    Ok(())
 }
 
 pub fn path(app: &AppHandle) -> Result<PathBuf> {
@@ -131,7 +213,232 @@ pub fn save(path: &Path, toolkit: &Toolkit) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::{Cell, RefCell};
+
     use super::*;
+    use crate::clips::tests::{copied, texts};
+
+    /// The running app, with a clipboard history that has already kept a word
+    /// from Mail and one from Notes.
+    struct Running {
+        settings: RefCell<Toolkit>,
+        history: RefCell<clips::History>,
+        /// The session of the watch that was running at the start.
+        session: u64,
+        shortcut: RefCell<Option<String>>,
+        file: RefCell<Toolkit>,
+        /// Shortcuts the system refuses.
+        taken: &'static [&'static str],
+        disk_full: Cell<bool>,
+    }
+
+    impl Running {
+        fn new() -> Self {
+            let settings = Toolkit {
+                clipboard: true,
+                shelf_shortcut: Some("Alt+F8".into()),
+                ..Toolkit::default()
+            };
+            let mut history = clips::History::default();
+            let session = history.set(clips::State::On, &settings.clipboard_skip);
+            let running = Self {
+                file: RefCell::new(settings.clone()),
+                shortcut: RefCell::new(settings.shelf_shortcut.clone()),
+                settings: RefCell::new(settings),
+                history: RefCell::new(history),
+                session: session.unwrap(),
+                taken: &[],
+                disk_full: Cell::new(false),
+            };
+            running.copy("from mail", "Mail");
+            running.copy("from notes", "Notes");
+            running
+        }
+
+        /// The shelf's shortcut is in the file, but another program has it.
+        fn without_its_shortcut() -> Self {
+            Self {
+                shortcut: RefCell::new(None),
+                taken: &["Alt+F8"],
+                ..Self::new()
+            }
+        }
+
+        /// Something read by the watch that ran at the start.
+        fn copy(&self, text: &str, app: &str) {
+            let mut history = self.history.borrow_mut();
+            history.record(self.session, copied(text, app), crate::shelf::now());
+        }
+
+        fn change(&self, change: impl FnOnce(&mut Toolkit)) -> Result<(), String> {
+            let previous = self.settings.borrow().clone();
+            let mut next = previous.clone();
+            change(&mut next);
+            commit(
+                &previous,
+                &next.tidy(),
+                |now| {
+                    let mut history = self.history.borrow_mut();
+                    history.set(now.history(), &now.clipboard_skip);
+                    *self.settings.borrow_mut() = now.clone();
+                },
+                |shortcut| {
+                    let mut bound = self.shortcut.borrow_mut();
+                    if bound.as_deref() == shortcut {
+                        return Ok(());
+                    }
+                    if shortcut.is_some_and(|it| self.taken.contains(&it)) {
+                        return Err("shortcut taken".into());
+                    }
+                    *bound = shortcut.map(String::from);
+                    Ok(())
+                },
+                |next| {
+                    if self.disk_full.get() {
+                        return Err("disk full".into());
+                    }
+                    *self.file.borrow_mut() = next.clone();
+                    Ok(())
+                },
+            )
+        }
+
+        fn state(&self) -> clips::State {
+            self.history.borrow().state()
+        }
+
+        fn kept(&self) -> Vec<String> {
+            texts(&self.history.borrow())
+        }
+    }
+
+    fn never_from_mail(toolkit: &mut Toolkit) {
+        toolkit.clipboard_skip.push("Mail".into());
+    }
+
+    /// A pause, an off and an exclusion, each with what it must achieve.
+    type Restriction = (fn(&mut Toolkit), clips::State, &'static [&'static str]);
+    const RESTRICTIONS: [Restriction; 3] = [
+        (
+            |toolkit| toolkit.clipboard_paused = true,
+            clips::State::Paused,
+            &["from notes", "from mail"],
+        ),
+        (|toolkit| toolkit.clipboard = false, clips::State::Off, &[]),
+        (never_from_mail, clips::State::On, &["from notes"]),
+    ];
+
+    fn assert_restricted(app: &Running, state: clips::State, kept: &[&str]) {
+        assert_eq!(app.state(), state);
+        app.copy("later from mail", "Mail");
+        assert_eq!(app.kept(), kept, "{state:?}");
+    }
+
+    #[test]
+    fn a_shortcut_that_is_taken_never_keeps_the_history_running() {
+        for (change, state, kept) in RESTRICTIONS {
+            let app = Running::without_its_shortcut();
+            assert_eq!(app.change(change), Ok(()), "{state:?}");
+            assert_restricted(&app, state, kept);
+            assert_eq!(*app.file.borrow(), *app.settings.borrow());
+        }
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_written_never_keeps_the_history_running() {
+        for (change, state, kept) in RESTRICTIONS {
+            let app = Running::new();
+            app.disk_full.set(true);
+            let error = app.change(change).unwrap_err();
+            assert_restricted(&app, state, kept);
+            assert!(error.starts_with("disk full"), "{error}");
+            assert!(error.contains("until Capture restarts"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_new_shortcut_that_is_refused_still_lets_the_rest_be_restricted_for_good() {
+        for (change, state, kept) in RESTRICTIONS {
+            let app = Running {
+                taken: &["Alt+F7"],
+                ..Running::new()
+            };
+            let refused = app.change(|toolkit| {
+                change(toolkit);
+                toolkit.shelf_shortcut = Some("Alt+F7".into());
+                toolkit.island = true;
+            });
+            assert_eq!(refused, Err("shortcut taken".into()), "it lasts");
+            assert_restricted(&app, state, kept);
+            let file = app.file.borrow();
+            assert_eq!(file.history(), state);
+            assert_eq!(file.shelf_shortcut.as_deref(), Some("Alt+F8"));
+            assert!(!file.island, "nothing else was accepted");
+        }
+    }
+
+    #[test]
+    fn a_failure_never_starts_the_history_or_shortens_the_list() {
+        let paused = Running::new();
+        paused.change(|it| it.clipboard_paused = true).unwrap();
+        paused.disk_full.set(true);
+        let error = paused.change(|it| it.clipboard_paused = false);
+        assert_eq!(error, Err("disk full".into()), "nothing to add");
+        assert_eq!(paused.state(), clips::State::Paused);
+
+        let off = Running::new();
+        off.change(|it| it.clipboard = false).unwrap();
+        off.disk_full.set(true);
+        assert!(off.change(|it| it.clipboard = true).is_err());
+        assert_eq!(off.state(), clips::State::Off);
+
+        let listed = Running::new();
+        listed.change(never_from_mail).unwrap();
+        listed.disk_full.set(true);
+        assert!(listed.change(|it| it.clipboard_skip.clear()).is_err());
+        listed.copy("later from mail", "Mail");
+        assert_eq!(listed.kept(), ["from notes"]);
+    }
+
+    /// The message only promises what a restart would really undo.
+    #[test]
+    fn a_failed_save_that_restricts_nothing_says_nothing_about_a_restart() {
+        let disk_full = || Err("disk full".to_string());
+        // Edited by hand, and not tidied when it was read.
+        let app = Running::new();
+        app.settings.borrow_mut().clipboard_skip.push(" ".into());
+        app.disk_full.set(true);
+        assert_eq!(app.change(|it| it.island = true), disk_full());
+        // While it is off nothing is kept, with or without a longer list.
+        let off = Running::new();
+        off.change(|it| it.clipboard = false).unwrap();
+        off.disk_full.set(true);
+        assert_eq!(off.change(never_from_mail), disk_full());
+    }
+
+    #[test]
+    fn a_change_that_works_is_in_force_and_in_the_file() {
+        let app = Running::new();
+        app.change(|toolkit| {
+            toolkit.shelf_shortcut = Some("Alt+F7".into());
+            toolkit.clipboard_paused = true;
+            toolkit.island = true;
+        })
+        .unwrap();
+        assert_eq!(app.state(), clips::State::Paused);
+        assert_eq!(app.shortcut.borrow().as_deref(), Some("Alt+F7"));
+        assert!(app.settings.borrow().island);
+        assert_eq!(*app.file.borrow(), *app.settings.borrow());
+    }
+
+    #[test]
+    fn a_shortcut_goes_back_when_the_file_cannot_be_written() {
+        let app = Running::new();
+        app.disk_full.set(true);
+        let error = app.change(|it| it.shelf_shortcut = Some("Alt+F7".into()));
+        assert_eq!(error, Err("disk full".into()));
+        assert_eq!(app.shortcut.borrow().as_deref(), Some("Alt+F8"));
+    }
 
     /// A folder that goes away with the test, also when it fails.
     struct Folder(PathBuf);

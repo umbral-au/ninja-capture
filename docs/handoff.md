@@ -107,7 +107,8 @@ Read `AGENTS.md` for the module map. The shape:
   monitor, positioned through the *builder* in logical units (setting
   position then size after creation pushes the top edge off-screen on
   macOS), raised to screen-saver level to cover the menu bar. Revealed only
-  once the page has drawn the frozen screen.
+  once the page has drawn the frozen screen. One display takes the keyboard,
+  chosen before any page loads: the one with the pointer, or else the first.
 - **Editor** (`src/editor/main.ts`) draws the bitmap and annotations from
   undoable snapshots. Redact covers whole image pixels before any Blur
   samples them and again above the finished annotations. A drag belongs
@@ -123,6 +124,9 @@ Read `AGENTS.md` for the module map. The shape:
 - **Shelf** (`shelf.rs`, `shelf_window.rs`, `src/shelf/main.ts`): captures with
   their marks, in memory. The rules are in `shelf.rs` and have no window or
   clock in them. The page gets finished thumbnails and counts, nothing else.
+  Pictures, copies and saves take a while and are answered late: `keep` refuses
+  a picture whose marks are no longer the shelf's, and `settle` ignores a copy
+  made before the latest marks (`Edition`).
 - **Island** (`island.rs`, `src/island/main.ts`): a count and a click that
   opens the shelf, on the main display of a Mac. It exists only while it is
   turned on, and `overlay.rs` hides it before a capture and brings it back
@@ -132,7 +136,8 @@ Read `AGENTS.md` for the module map. The shape:
   system; `Board` is what they may ask of it. `clipboard.rs` compares the
   pasteboard's change count twice a second, on its own thread, only while the
   history is on. Every pause or restart is a new session, so something read
-  before a pause cannot arrive after it.
+  before a pause cannot arrive after it. `Watch` notes every app seen in front
+  since the last look, and a copy belongs to all of them.
 - **IPC** (`commands.rs`, `src/shared/ipc.ts`): images cross as raw bytes,
   never base64. Export takes the marks and the PNG made from them in one raw
   body (`unframe`), with the action and the capture in headers.
@@ -144,7 +149,9 @@ Read `AGENTS.md` for the module map. The shape:
   one back if either step fails.
 - **Shelf settings** (`toolkit.rs`): `toolkit.json`, with a schema number,
   written to a new file and renamed. Unreadable files are set aside and
-  everything in them is off.
+  everything in them is off. `commit` puts a pause, an off or a longer skip list
+  to work before it binds the shortcut or writes the file, and keeps it when
+  either fails. What a change allows waits until both have worked.
 - **Shortcuts** (`hotkey.rs`): one per action. The new one is registered before
   the old one goes, and two actions cannot share one.
 - **Naming** (`naming.rs`): `%year%/%month%/shot-%time%` patterns; unknown
@@ -200,8 +207,9 @@ Read `AGENTS.md` for the module map. The shape:
   last button is Cancel, never the one that discards. macOS gives Escape only
   to a button with that exact title. Quit in the tray and in the Mac menu ask
   through `ending::quit`, which never waits for a selection, an update or a
-  move. macOS's own Quit & Reopen and logging out still end the app without
-  this check.
+  move. Quit in the Dock menu and the app switcher, macOS's own Quit & Reopen
+  and logging out still end the app without this check: the locked tao 0.35.3
+  has no `applicationShouldTerminate`. This is from reading its source.
 - **What counts as something to lose is a counter, not a capture.**
   `Shelf::at_risk` is `None` once everything is copied, saved or let go, and
   otherwise a number that rises when there is more to lose. A person who
@@ -280,7 +288,11 @@ check that the next one is refused before the screen freezes. Check that the
 shelf and editor never appear in a capture. Take, cover and copy a region with
 the keyboard alone, using Tab to change display. Check that the editor opens
 beside the region on each display, and that closing either returns focus.
-Press ⌘Q with the editor open and with only the shelf open.
+Press ⌘Q with the editor open and with only the shelf open. **Keep** an
+untouched capture, open Settings from the tray, close the window and check that
+Quit still warns. With two displays, check that the overlay under the pointer
+takes the keyboard, that the other one appears without taking it, and that a
+frame placed at once stays.
 
 **Island check, not run yet.** On a Mac with a notch and on one without: it
 touches the notch or sits under the menu bar, stays out of full-screen apps,
@@ -292,9 +304,13 @@ display when one is unplugged or rearranged.
 text, never a personal clipboard. Turn the history on and check what macOS
 asks, and what the shelf says after Allow, after Don't Allow and with access
 denied in System Settings. Copy from a password manager with a made-up entry:
-the count rises and the text appears nowhere. Copy during a pause, resume, and
-check that it never appears. Quit, then search the settings folder for the
-copied text.
+the count rises and the text appears nowhere. List an app without private
+marks, copy in it and press ⌘Tab at once: the text must not appear. Leave the
+system's question open, copy in the listed app, switch away and then answer.
+Copy during a pause, resume, and check that it never appears. Make the settings
+folder read-only, pause, and check that the shelf says it is paused until a
+restart. Leave the history on for an hour and watch the memory. Quit, then
+search the settings folder for the copied text.
 
 **Display scale check.** Move the editor from 2× to 1× and back at a fixed
 window size. A 1280 × 640 image in a 1100 × 604 stage should occupy

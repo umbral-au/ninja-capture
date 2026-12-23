@@ -178,6 +178,39 @@ describe("shelf settings", () => {
     expect(input("shelf_shortcut").value).toBe("Alt+F9");
   });
 
+  test("clipboard history can be turned off when the other settings cannot be saved", async () => {
+    vi.mocked(ipc.getToolkit).mockResolvedValue({ ...toolkit, clipboard: true });
+    vi.mocked(ipc.setSettings).mockRejectedValue("No space left on device");
+    click("settings-cancel");
+    click("open-settings");
+    await vi.waitFor(() => expect(input("clipboard").checked).toBe(true));
+    input("clipboard").checked = false;
+    input("clipboard_skip").value = "Passwords\nMail";
+    submit();
+    await vi.waitFor(() => expect(element("settings-error").hidden).toBe(false));
+    expect(ipc.setToolkit).toHaveBeenCalledExactlyOnceWith(
+      { ...toolkit, clipboard: false, clipboard_skip: ["Passwords", "Mail"] });
+    expect(element("settings-error").textContent).toBe(
+      "No space left on device. The shelf and clipboard settings are saved.");
+    expect(element("settings").hidden).toBe(false);
+
+    // The shelf lists another app before the next try, which must not undo it.
+    vi.mocked(ipc.getToolkit).mockResolvedValue({ ...toolkit, clipboard_skip: ["Passwords", "Mail", "Notes"] });
+    vi.mocked(ipc.setSettings).mockResolvedValue(settings);
+    submit();
+    await vi.waitFor(() => expect(element("settings").hidden).toBe(true));
+    expect(ipc.setToolkit).toHaveBeenLastCalledWith(
+      { ...toolkit, clipboard_skip: ["Passwords", "Mail", "Notes"] });
+  });
+
+  test("both problems are reported when neither can be saved", async () => {
+    vi.mocked(ipc.setSettings).mockRejectedValue("No space left on device");
+    vi.mocked(ipc.setToolkit).mockRejectedValue("disk full. Clipboard history is off, but only until Capture restarts.");
+    submit();
+    await vi.waitFor(() => expect(element("settings-error").textContent).toBe(
+      "No space left on device. disk full. Clipboard history is off, but only until Capture restarts."));
+  });
+
   test("settings that could not be read are not replaced by blanks", async () => {
     vi.mocked(ipc.getToolkit).mockRejectedValue(new Error("unavailable"));
     click("settings-cancel");
@@ -494,6 +527,19 @@ describe("drawing and exporting", () => {
       await vi.waitFor(() => expect(ipc.keepCapture).toHaveBeenCalledExactlyOnceWith(
         expect.any(Blob), marked, expect.stringContaining("redact")));
       expect(canvas().toBlob).toHaveBeenCalledOnce();
+    });
+
+    test("gets a picture only once it knows the marks in it", async () => {
+      let known!: () => void;
+      vi.mocked(ipc.updateDraft).mockImplementationOnce(() => new Promise(resolve => { known = () => resolve(); }));
+      cover();
+      const closing = requestClose();
+      await new Promise(resolve => setTimeout(resolve));
+      expect(canvas().toBlob).toHaveBeenCalled();
+      expect(ipc.keepCapture).not.toHaveBeenCalled();
+      known();
+      await closing;
+      expect(vi.mocked(ipc.keepCapture).mock.lastCall![2]).toBe(vi.mocked(ipc.updateDraft).mock.lastCall![1]);
     });
 
     test("keeps unfinished words when another capture arrives", async () => {

@@ -17,8 +17,9 @@
 - macOS: the shelf can keep a **clipboard history**. It is off until you turn
   it on in Settings. It holds 50 pieces of text for up to 8 hours, only in
   memory, and copies them back without pasting. It skips what an app marks
-  private, apps you list, and text that looks like a password, key, sign-in
-  code or card number. It can miss a secret that looks like ordinary text.
+  private, copies made while an app you list is in front, and text that looks
+  like a password, key, sign-in code or card number. It can miss a secret that
+  looks like ordinary text.
   Pause it, clear it or turn it off at any time; turning it off deletes
   everything it held.
 - The editor opens beside the area you captured, with the five most used
@@ -33,9 +34,11 @@
 - If you cover something after copying or saving, the editor says which copy
   still shows it. Undoing a cover says so too.
 - **Quit** in the tray and on the Mac menu bar warns when you have captures
-  that are not copied or saved, or that you pinned.
+  that are not copied or saved, or that you pinned. Quit in the Dock menu and
+  the app switcher does not warn yet.
 - A capture that cannot be copied or saved straight away stays on the shelf
-  and a message says why.
+  and a message says why. If only one of the two failed, the message says
+  which, and **Quit** still warns about the capture.
 - macOS: Move to Applications no longer removes the installed copy when
   the move fails. The new copy is completed first and then swapped in. A
   copy that macOS runs from a quarantine location is recognised as

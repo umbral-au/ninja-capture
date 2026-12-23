@@ -1057,8 +1057,9 @@ async function openToolkit(): Promise<void> {
   }
 }
 
-async function saveToolkit(): Promise<void> {
-  if (toolkitFields.disabled) return;
+/** Whether there was something to save. */
+async function saveToolkit(): Promise<boolean> {
+  if (toolkitFields.disabled) return false;
   const shortcut = field<HTMLInputElement>("shelf_shortcut").value.trim();
   const skip = skipField.value;
   // Read again: the shelf may have paused the history or listed another app
@@ -1073,6 +1074,8 @@ async function saveToolkit(): Promise<void> {
       ? current.clipboard_skip
       : skip.split("\n").map((app) => app.trim()).filter(Boolean),
   });
+  skipAsOpened = skip;
+  return true;
 }
 
 function readForm(): Settings {
@@ -1142,16 +1145,29 @@ async function fillTokenList(): Promise<void> {
 form.addEventListener("submit", (event) => {
   event.preventDefault();
   void (async () => {
+    const problems: string[] = [];
     try {
       settings = await setSettings(readForm());
-      await saveToolkit();
-      closeSettings();
       applyShortcutHint(settings.shortcut);
-      setStatus("Settings saved");
     } catch (error) {
-      settingsError.textContent = String(error);
-      settingsError.hidden = false;
+      problems.push(String(error));
     }
+    // Also when the others were refused: turning clipboard history off must
+    // not wait for a shortcut or a folder that does not work.
+    try {
+      if (await saveToolkit() && problems.length > 0) {
+        problems.push("The shelf and clipboard settings are saved.");
+      }
+    } catch (error) {
+      problems.push(String(error));
+    }
+    if (problems.length > 0) {
+      settingsError.textContent = problems.join(". ");
+      settingsError.hidden = false;
+      return;
+    }
+    closeSettings();
+    setStatus("Settings saved");
   })();
 });
 $("settings-cancel").addEventListener("click", closeSettings);

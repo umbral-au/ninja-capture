@@ -39,12 +39,26 @@ pub struct Source {
 }
 
 impl Source {
+    /// What it goes by in the list and on the skip list. Not every app has a
+    /// name.
+    fn label(&self) -> &str {
+        if self.name.is_empty() {
+            &self.id
+        } else {
+            &self.name
+        }
+    }
+
     fn is_on(&self, skip: &[String]) -> bool {
         skip.iter().any(|app| {
             let app = app.to_lowercase();
             app == self.name.to_lowercase() || app == self.id.to_lowercase()
         })
     }
+}
+
+fn is_listed(sources: &[Source], skip: &[String]) -> bool {
+    sources.iter().any(|source| source.is_on(skip))
 }
 
 pub enum Text {
@@ -78,31 +92,56 @@ pub enum Skip {
 
 pub struct Copied {
     text: String,
-    source: Option<Source>,
+    /// Every app it may have come from.
+    sources: Vec<Source>,
 }
 
-/// The number the clipboard had when it was last looked at.
+/// The number the clipboard had when it was last looked at, and the apps seen
+/// in front since then.
 #[derive(Default)]
-pub struct Watch(Option<i64>);
+pub struct Watch {
+    count: Option<i64>,
+    front: Vec<Source>,
+}
 
 impl Watch {
-    /// Whether something was copied since. What was there before the watch
-    /// began does not count.
-    pub fn is_new(&mut self, count: i64) -> bool {
-        self.0.replace(count).is_some_and(|seen| seen != count)
+    /// Note the app in front between two looks.
+    pub fn see(&mut self, front: Option<Source>) {
+        note(&mut self.front, front);
+    }
+
+    /// The apps a new copy may have come from, or `None` when nothing was
+    /// copied since the last look. What was there before the watch began does
+    /// not count. Ask for the app in front before asking for the number.
+    pub fn look(&mut self, count: i64, front: Option<Source>) -> Option<Vec<Source>> {
+        let is_new = self.count.replace(count).is_some_and(|seen| seen != count);
+        let mut seen = std::mem::take(&mut self.front);
+        note(&mut seen, front.clone());
+        self.see(front);
+        is_new.then_some(seen)
     }
 }
 
-/// Decide about the copy numbered `count`. `None` when another one replaced
-/// it meanwhile, so the answers may not belong together.
-pub fn read(board: &impl Board, count: i64, skip: &[String]) -> Option<Result<Copied, Skip>> {
-    let decision = decide(board, skip);
+fn note(apps: &mut Vec<Source>, app: Option<Source>) {
+    apps.extend(app.filter(|app| !app.label().is_empty() && !apps.contains(app)));
+}
+
+/// Decide about the copy numbered `count`, made while the apps in `seen` were
+/// in front. `None` when another one replaced it meanwhile, so the answers may
+/// not belong together.
+pub fn read(
+    board: &impl Board,
+    count: i64,
+    skip: &[String],
+    seen: Vec<Source>,
+) -> Option<Result<Copied, Skip>> {
+    let decision = decide(board, skip, seen);
     (board.change_count() == count).then_some(decision)
 }
 
 /// The order matters: the text is read last, so most secrets are refused
 /// before this app has seen them.
-fn decide(board: &impl Board, skip: &[String]) -> Result<Copied, Skip> {
+fn decide(board: &impl Board, skip: &[String], seen: Vec<Source>) -> Result<Copied, Skip> {
     if board.blocked() {
         return Err(Skip::Blocked);
     }
@@ -113,8 +152,11 @@ fn decide(board: &impl Board, skip: &[String]) -> Result<Copied, Skip> {
     if kinds.iter().any(|kind| kind == REMOTE) {
         return Err(Skip::Remote);
     }
-    let source = board.source();
-    if source.as_ref().is_some_and(|source| source.is_on(skip)) {
+    let mut sources = seen;
+    note(&mut sources, board.source());
+    // Without an app there is no telling that it is not a listed one.
+    let unknown = sources.is_empty() && !skip.is_empty();
+    if unknown || is_listed(&sources, skip) {
         return Err(Skip::App);
     }
     let text = match board.text() {
@@ -129,7 +171,7 @@ fn decide(board: &impl Board, skip: &[String]) -> Result<Copied, Skip> {
     if looks_secret(&text) {
         return Err(Skip::Secret);
     }
-    Ok(Copied { text, source })
+    Ok(Copied { text, sources })
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
@@ -144,7 +186,7 @@ pub enum State {
 struct Clip {
     id: u64,
     text: String,
-    source: Option<Source>,
+    sources: Vec<Source>,
     copied: u64,
     pinned: bool,
 }
@@ -152,6 +194,10 @@ struct Clip {
 impl Clip {
     fn leaves(&self) -> u64 {
         self.copied.saturating_add(KEEP_MS)
+    }
+
+    fn apps(&self) -> Vec<String> {
+        self.sources.iter().map(|it| it.label().into()).collect()
     }
 }
 
@@ -163,6 +209,7 @@ pub struct Line {
     pub text: String,
     /// How many characters are not in `text`.
     pub more: usize,
+    /// Every app it may have come from, for people to read.
     pub app: Option<String>,
     pub copied: u64,
     /// When it leaves by itself, or none while it is pinned.
@@ -176,6 +223,8 @@ pub struct History {
     /// Rises with every change of `state`, so what was read before a pause
     /// cannot arrive after it.
     session: u64,
+    /// Apps whose copies are not kept.
+    skip: Vec<String>,
     /// Oldest first.
     clips: Vec<Clip>,
     next: u64,
@@ -195,12 +244,8 @@ impl History {
         if state == State::Off {
             self.clear(true);
         }
-        self.clips.retain(|clip| {
-            !clip
-                .source
-                .as_ref()
-                .is_some_and(|source| source.is_on(skip))
-        });
+        self.skip = skip.to_vec();
+        self.clips.retain(|clip| !is_listed(&clip.sources, skip));
         starts.then_some(self.session)
     }
 
@@ -217,7 +262,11 @@ impl History {
         if !self.is_running(session) {
             return false;
         }
-        let Copied { text, source } = match copy {
+        let Copied { text, sources } = match copy {
+            // Listed while it was being read.
+            Ok(copied) if is_listed(&copied.sources, &self.skip) => {
+                return self.record(session, Err(Skip::App), now);
+            }
             Ok(copied) => copied,
             Err(skip) => {
                 self.skipped += 1;
@@ -236,7 +285,7 @@ impl History {
                 Clip {
                     id: self.next,
                     text,
-                    source,
+                    sources,
                     copied: now,
                     pinned: false,
                 }
@@ -269,7 +318,7 @@ impl History {
                 id: clip.id,
                 text: clip.text.chars().take(PREVIEW_CHARS).collect(),
                 more: clip.text.chars().skip(PREVIEW_CHARS).count(),
-                app: clip.source.as_ref().map(|source| source.name.clone()),
+                app: Some(clip.apps().join(" or ")).filter(|apps| !apps.is_empty()),
                 copied: clip.copied,
                 leaves: (!clip.pinned).then_some(clip.leaves()),
                 pinned: clip.pinned,
@@ -285,10 +334,10 @@ impl History {
             .ok_or_else(|| GONE.into())
     }
 
-    /// The app to put on the skip list so nothing like this clip is kept.
-    pub fn app(&self, id: u64) -> Option<String> {
-        let clip = self.clips.iter().find(|clip| clip.id == id)?;
-        clip.source.as_ref().map(|source| source.name.clone())
+    /// The apps to put on the skip list so nothing like this clip is kept.
+    pub fn apps(&self, id: u64) -> Vec<String> {
+        let clip = self.clips.iter().find(|clip| clip.id == id);
+        clip.map(Clip::apps).unwrap_or_default()
     }
 
     pub fn toggle_pin(&mut self, id: u64) -> Result<(), String> {
@@ -318,7 +367,7 @@ impl History {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::cell::{Cell, RefCell};
 
     use super::*;
@@ -351,8 +400,13 @@ mod tests {
         }
 
         fn read(&self, skip: &[&str]) -> Option<Result<Copied, Skip>> {
+            self.read_after(&[], skip)
+        }
+
+        /// Read after the apps in `seen` were in front.
+        fn read_after(&self, seen: &[&str], skip: &[&str]) -> Option<Result<Copied, Skip>> {
             let skip: Vec<String> = skip.iter().map(|app| app.to_string()).collect();
-            read(self, 7, &skip)
+            read(self, 7, &skip, seen.iter().map(|app| source(app)).collect())
         }
 
         fn skipped(&self, skip: &[&str]) -> Option<Skip> {
@@ -398,13 +452,17 @@ mod tests {
         }
     }
 
-    fn copied(text: &str, app: &str) -> Result<Copied, Skip> {
+    fn source(app: &str) -> Source {
+        Source {
+            name: app.into(),
+            id: format!("example.{app}"),
+        }
+    }
+
+    pub fn copied(text: &str, app: &str) -> Result<Copied, Skip> {
         Ok(Copied {
             text: text.into(),
-            source: Some(Source {
-                name: app.into(),
-                id: format!("example.{app}"),
-            }),
+            sources: vec![source(app)],
         })
     }
 
@@ -414,7 +472,7 @@ mod tests {
         (history, session)
     }
 
-    fn texts(history: &History) -> Vec<String> {
+    pub fn texts(history: &History) -> Vec<String> {
         history.lines().into_iter().map(|line| line.text).collect()
     }
 
@@ -426,12 +484,36 @@ mod tests {
     #[test]
     fn it_starts_with_the_next_copy() {
         let mut watch = Watch::default();
-        assert!(!watch.is_new(7), "there before anybody asked for a history");
-        assert!(!watch.is_new(7));
-        assert!(watch.is_new(8));
-        assert!(!watch.is_new(8));
+        let mut is_new = |count| watch.look(count, None).is_some();
+        assert!(!is_new(7), "there before anybody asked for a history");
+        assert!(!is_new(7));
+        assert!(is_new(8));
+        assert!(!is_new(8));
         // The count starts again when the system does.
-        assert!(watch.is_new(1));
+        assert!(is_new(1));
+    }
+
+    #[test]
+    fn every_app_in_front_since_the_last_look_may_have_copied() {
+        let mut watch = Watch::default();
+        let app = |name: &str| Some(source(name));
+        assert_eq!(watch.look(7, app("Passwords")), None);
+        // Copied in Passwords, then switched to Notes before the next look.
+        let sources = watch.look(8, app("Notes"));
+        assert_eq!(sources, Some(vec![source("Passwords"), source("Notes")]));
+        // Passwords was not in front since.
+        assert_eq!(watch.look(9, app("Notes")), Some(vec![source("Notes")]));
+        // macOS asked about that copy and it took a while to answer.
+        for name in ["Passwords", "Notes", "Passwords"] {
+            watch.see(app(name));
+        }
+        watch.see(None);
+        assert_eq!(
+            watch.look(10, app("Mail")),
+            Some(["Notes", "Passwords", "Mail"].map(source).into())
+        );
+        assert_eq!(watch.look(10, app("Mail")), None);
+        assert_eq!(watch.look(11, None), Some(vec![source("Mail")]));
     }
 
     #[test]
@@ -456,9 +538,67 @@ mod tests {
             assert!(!board.was_read());
         }
         assert_eq!(Fake::new("words").skipped(&["Note", "Mail"]), None);
+    }
+
+    #[test]
+    fn switching_away_after_copying_does_not_hide_a_listed_app() {
+        let board = Fake::new("words");
+        let copy = board.read_after(&["Mail", "Passwords"], &["passwords"]);
+        assert_eq!(copy.unwrap().err(), Some(Skip::App));
+        assert!(!board.was_read());
+    }
+
+    #[test]
+    fn a_copy_from_an_unknown_app_is_read_only_when_no_app_is_listed() {
         let mut unknown = Fake::new("words");
         unknown.app = None;
-        assert_eq!(unknown.skipped(&["Notes"]), None);
+        assert_eq!(unknown.skipped(&["Passwords"]), Some(Skip::App));
+        assert!(!unknown.was_read());
+        assert_eq!(unknown.skipped(&[]), None);
+    }
+
+    #[test]
+    fn a_copy_that_may_be_from_either_app_names_both_and_goes_with_either() {
+        for listed in ["Mail", "notes"] {
+            let (mut history, session) = running();
+            let copy = Fake::new("words").read_after(&["Mail"], &["Passwords"]);
+            history.record(session, copy.unwrap(), NOW);
+            let line = &history.lines()[0];
+            assert_eq!(line.app.as_deref(), Some("Mail or Notes"));
+            assert_eq!(history.apps(line.id), ["Mail", "Notes"]);
+            history.set(State::On, &[listed.into()]);
+            assert!(texts(&history).is_empty(), "{listed}");
+        }
+        // The same app both times is one app.
+        let mut board = Fake::new("words");
+        board.app = Some(("Mail", "example.Mail"));
+        let (mut history, session) = running();
+        history.record(session, board.read_after(&["Mail"], &[]).unwrap(), NOW);
+        assert_eq!(history.lines()[0].app.as_deref(), Some("Mail"));
+    }
+
+    /// A blank on the list would be tidied away, and the app kept after all.
+    #[test]
+    fn an_app_without_a_name_goes_by_its_identifier() {
+        let mut board = Fake::new("words");
+        board.app = Some(("", "example.helper"));
+        let (mut history, session) = running();
+        history.record(session, board.read(&["Mail"]).unwrap(), NOW);
+        let line = &history.lines()[0];
+        assert_eq!(line.app.as_deref(), Some("example.helper"));
+        assert_eq!(history.apps(line.id), ["example.helper"]);
+        assert_eq!(board.skipped(&["example.helper"]), Some(Skip::App));
+        board.app = Some(("", ""));
+        assert_eq!(board.skipped(&["Mail"]), Some(Skip::App), "unknown");
+    }
+
+    #[test]
+    fn a_copy_read_before_its_app_was_listed_is_not_kept_afterwards() {
+        let (mut history, session) = running();
+        history.set(State::On, &["Mail".into()]);
+        assert!(history.record(session, copied("late", "Mail"), NOW));
+        assert!(texts(&history).is_empty());
+        assert_eq!((history.skipped, history.last), (1, Some(Skip::App)));
     }
 
     #[test]
@@ -482,7 +622,7 @@ mod tests {
         assert_eq!(Fake::new("123 456").skipped(&[]), Some(Skip::Secret));
         let kept = Fake::new(" words\n").read(&[]).unwrap().ok().unwrap();
         assert_eq!(kept.text, " words\n", "as copied");
-        assert_eq!(kept.source.unwrap().name, "Notes");
+        assert_eq!(kept.sources[0].name, "Notes");
     }
 
     /// The marks belonged to one copy and the text to the next.
@@ -543,7 +683,7 @@ mod tests {
         history.record(session, copied("a", "Mail"), NOW);
         history.toggle_pin(id_of(&history, "a")).unwrap();
         history.record(session, copied("b", "Notes"), NOW);
-        assert_eq!(history.app(id_of(&history, "a")).as_deref(), Some("Mail"));
+        assert_eq!(history.apps(id_of(&history, "a")), ["Mail"]);
         history.set(State::On, &["mail".into()]);
         assert_eq!(texts(&history), ["b"]);
     }

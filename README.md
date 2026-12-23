@@ -68,11 +68,11 @@ captures, `Ctrl/⌘+C` copies, `S` saves, `E` opens the editor, `P` pins and
 `Delete` removes. **Open editor** in the tray returns to the latest one.
 
 - It holds 12 captures or 256 MB, whichever comes first.
-- A capture you have copied, saved or closed without marking leaves after 8
-  hours, or sooner when a new one needs the room.
+- A capture you have copied, saved or closed without marking or keeping leaves
+  after 8 hours, or sooner when a new one needs the room.
 - A capture you marked or kept, and have not copied or saved, never makes way
-  for another. When there is no room, Capture says so before it freezes the
-  screen.
+  for another, also after you open and close it again. When there is no room,
+  Capture says so before it freezes the screen.
 - A pinned capture stays until you remove it or quit.
 - It is only in memory. Quitting, a crash or a restart empties it, and the
   originals are never written to disk. Undo can reveal the original pixels in
@@ -134,8 +134,9 @@ macOS reserves for you is that toggle.
 
 Copy or save your captures before you flip it, because relaunching or
 quitting empties the shelf. Capture's own relaunch and **Quit** warn first;
-after **Later**, start a capture to be asked again. Quit & Reopen from macOS
-and logging out do not warn. If macOS offers Quit & Reopen, that
+after **Later**, start a capture to be asked again. Other ways to quit do not
+warn: Quit in the Dock menu, `Q` in the app switcher, Quit & Reopen from macOS
+and logging out. If macOS offers Quit & Reopen, that
 applies the grant too. If nothing relaunches Capture, quit it from its menu
 bar icon and open it again.
 
@@ -150,20 +151,29 @@ Capture never looks at the clipboard. It appears as a second tab on the shelf.
   to 8 hours, and up to 20 pins that stay until you remove them or quit.
 - It is only in memory. It is never written to disk, logged or sent anywhere.
 - It does not read what an app marks private, what comes from another device,
-  or what you copy in an app on your list. The list starts with common password
-  managers; **Never keep from** on any item adds its app.
+  or what you copy while an app on your list is in front. The list starts with
+  common password managers; **Never keep from** on any item adds its app.
 - It drops text over 20,000 characters and text that looks like a password,
   key, sign-in code or card number. It counts what it dropped and says why the
   last one was, without keeping any of it.
 - **Pause** lasts until you resume, also after a restart. What you copy in the
   meantime never appears. Turning the history off deletes everything in it,
-  pins included.
+  pins included. If Capture cannot save a pause, turning it off or an app you
+  add to the list, that still applies at once, and Capture says that it lasts
+  only until it restarts.
 - It copies back. It never pastes into another app.
 
 It cannot catch everything. A passphrase made of ordinary words looks like any
-other text. macOS does not say which app copied something, so Capture goes by
-the app in front, which can be wrong. Pause it before you copy a secret that
-your password manager does not handle.
+other text. Pause it before you copy a secret that your password manager does
+not handle.
+
+macOS does not say which app copied something. Capture looks twice a second and
+goes by the apps it saw in front since the time before. If you switched apps in
+between, the item names both, and Capture skips it if either is on your list.
+**Never keep from** then adds both. If macOS names no app, the copy is kept only
+when your list is empty. Capture can still miss an app that was in front for
+less than half a second, or one that copies without coming to the front, such as
+a menu bar window or a browser extension.
 
 macOS may ask whether Capture may read the clipboard. If you refuse, the shelf
 says so and keeps nothing.

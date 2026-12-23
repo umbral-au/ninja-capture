@@ -8,9 +8,9 @@ use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 use crate::hotkey::Action;
-use crate::picture::{self, Final};
+use crate::picture::{self, Final, Refused};
 use crate::settings::{AfterCapture, Settings};
-use crate::shelf::{self, Export, Exports};
+use crate::shelf::{self, Edition, Export, Exports};
 use crate::state::AppState;
 use crate::toolkit::{self, Toolkit};
 use crate::{
@@ -84,24 +84,26 @@ pub fn set_toolkit(
     store_toolkit(&app, toolkit)
 }
 
-/// The shortcut goes first because the operating system may refuse it, and
-/// goes back when the file cannot be written. Call this on the main thread.
+/// `toolkit::commit` has the order and what happens when a step fails. Call
+/// this on the main thread.
 pub fn store_toolkit(app: &AppHandle, toolkit: Toolkit) -> Result<Toolkit, String> {
     let state = app.state::<AppState>();
     let toolkit = toolkit.tidy();
-    let previous = state.toolkit();
-    let bind =
-        |toolkit: &Toolkit| hotkey::bind(app, Action::Shelf, toolkit.shelf_shortcut.as_deref());
-    bind(&toolkit)?;
-    if let Err(error) = toolkit::path(app).and_then(|path| toolkit::save(&path, &toolkit)) {
-        return Err(settings::with_rollback(
-            format!("{error:#}"),
-            bind(&previous),
-        ));
-    }
-    *state.toolkit.lock().map_err(|e| e.to_string())? = toolkit.clone();
+    toolkit::commit(
+        &state.toolkit(),
+        &toolkit,
+        |now| {
+            *state.toolkit.lock().expect("toolkit lock") = now.clone();
+            clipboard::apply(app);
+        },
+        |shortcut| hotkey::bind(app, Action::Shelf, shortcut),
+        |next| {
+            toolkit::path(app)
+                .and_then(|path| toolkit::save(&path, next))
+                .map_err(|e| format!("{e:#}"))
+        },
+    )?;
     island::apply(app);
-    clipboard::apply(app);
     Ok(toolkit)
 }
 
@@ -168,8 +170,7 @@ pub fn overlay_image(monitor: usize, state: State<'_, AppState>) -> Result<Respo
 /// The overlay page has drawn the screen; reveal it.
 #[tauri::command]
 pub fn overlay_show(window: WebviewWindow) -> Result<(), String> {
-    window.show().map_err(|e| e.to_string())?;
-    window.set_focus().map_err(|e| e.to_string())?;
+    overlay::reveal(&window).map_err(|e| e.to_string())?;
     overlay::log_placement(&window);
     Ok(())
 }
@@ -250,67 +251,117 @@ pub async fn overlay_confirm(
         AfterCapture::CopySave => (true, true),
     };
     overlay::restore_focus(&app);
-    let delivered = deliver(&state, id, &cropped, copy, save.then_some(&settings));
+    let copy_picture = |picture: &Final| export::copy(picture).map_err(|e| format!("{e:#}"));
+    let save_picture = || save_unmarked(&cropped, &settings);
+    let delivery = deliver(
+        &state,
+        id,
+        copy.then_some(&copy_picture),
+        save.then_some(&save_picture),
+    );
     // Nothing is editing it. What was not delivered stays on the shelf as work.
     state.shelf().close(id, true, shelf::now());
     shelf_window::changed(&app);
-    let summary = match delivered {
-        Ok(summary) => summary,
-        Err(error) => {
-            // The overlay page is gone, so nobody else would report this.
-            app.dialog()
-                .message(format!(
-                    "{error}\n\nThe capture is still on the shelf. Choose Open shelf in the Axio \
-                     Capture menu to try again."
-                ))
-                .title("The capture was not copied or saved")
-                .kind(MessageDialogKind::Error)
-                .show(|_| {});
-            return Ok(());
-        }
-    };
+    if let Some((title, message)) = delivery.problem() {
+        // The overlay page is gone, so nobody else would report this.
+        app.dialog()
+            .message(message)
+            .title(title)
+            .kind(MessageDialogKind::Error)
+            .show(|_| {});
+        return Ok(());
+    }
     if settings.notify {
         use tauri_plugin_notification::NotificationExt;
         let _ = app
             .notification()
             .builder()
             .title(format!("Captured {}×{}", cropped.width(), cropped.height()))
-            .body(summary.join(", "))
+            .body(delivery.done.join(", "))
             .show();
     }
     Ok(())
 }
 
-/// Copy and save a capture nobody has marked, as the settings ask.
-fn deliver(
-    state: &AppState,
-    id: u64,
-    cropped: &image::RgbaImage,
-    copy: bool,
-    save: Option<&Settings>,
-) -> Result<Vec<String>, String> {
-    let mut summary = Vec::new();
-    if copy {
-        let picture = state
-            .shelf()
-            .get(id)
-            .and_then(|item| item.finished())
-            .ok_or(shelf::GONE)?;
-        export::copy(&picture).map_err(|e| format!("{e:#}"))?;
-        state.shelf().exported(id, Export::Clipboard, shelf::now());
-        summary.push("copied to the clipboard".to_string());
+/// What became of a capture that skips the editor.
+#[derive(Debug, Default, PartialEq)]
+struct Delivery {
+    done: Vec<String>,
+    /// The part that failed, and why.
+    failed: Vec<(&'static str, String)>,
+}
+
+impl Delivery {
+    /// The title and the text of the message, when there is something to say.
+    fn problem(&self) -> Option<(String, String)> {
+        if self.failed.is_empty() {
+            return None;
+        }
+        let (parts, errors): (Vec<_>, Vec<_>) = self
+            .failed
+            .iter()
+            .map(|(part, error)| (*part, error.as_str()))
+            .unzip();
+        let mut message = errors.join("\n");
+        if !self.done.is_empty() {
+            message += &format!("\n\nIt was {}.", self.done.join(" and "));
+        }
+        message += "\n\nThe capture is still on the shelf. Choose Open shelf in the Axio \
+                    Capture menu to try again.";
+        Some((
+            format!("The capture was not {}", parts.join(" or ")),
+            message,
+        ))
     }
-    if let Some(settings) = save {
-        let png = capture::encode_png_final(cropped).map_err(|e| format!("{e:#}"))?;
-        let picture = picture::press(png, cropped.dimensions(), None).map_err(|e| e.to_string())?;
-        let path = export::save_new(&picture, settings, cropped.width(), cropped.height())
-            .map_err(|e| format!("{e:#}"))?
-            .display()
-            .to_string();
-        summary.push(format!("saved to {path}"));
-        state.shelf().exported(id, Export::File(path), shelf::now());
+}
+
+type Copy<'a> = &'a dyn Fn(&Final) -> Result<(), String>;
+type Save<'a> = &'a dyn Fn() -> Result<String, String>;
+
+/// Copy and save a capture nobody has marked, as the settings ask. One of them
+/// failing does not hold up the other, but only both together settle it.
+fn deliver(state: &AppState, id: u64, copy: Option<Copy>, save: Option<Save>) -> Delivery {
+    let mut delivery = Delivery::default();
+    let handed_out = state
+        .shelf()
+        .get(id)
+        .and_then(|item| Some((item.finished()?, item.edition())));
+    let Some((picture, edition)) = handed_out else {
+        delivery
+            .failed
+            .push(("copied or saved", shelf::GONE.into()));
+        return delivery;
+    };
+    if let Some(copy) = copy {
+        match copy(&picture) {
+            Ok(()) => {
+                state.shelf().left(id, Export::Clipboard);
+                delivery.done.push("copied to the clipboard".into());
+            }
+            Err(error) => delivery.failed.push(("copied", error)),
+        }
     }
-    Ok(summary)
+    if let Some(save) = save {
+        match save() {
+            Ok(path) => {
+                delivery.done.push(format!("saved to {path}"));
+                state.shelf().left(id, Export::File(path));
+            }
+            Err(error) => delivery.failed.push(("saved", error)),
+        }
+    }
+    if delivery.failed.is_empty() {
+        state.shelf().settle(id, edition, shelf::now());
+    }
+    delivery
+}
+
+fn save_unmarked(cropped: &image::RgbaImage, settings: &Settings) -> Result<String, String> {
+    let png = capture::encode_png_final(cropped).map_err(|e| format!("{e:#}"))?;
+    let picture = picture::press(png, cropped.dimensions(), None).map_err(|e| e.to_string())?;
+    export::save_new(&picture, settings, cropped.width(), cropped.height())
+        .map(|path| path.display().to_string())
+        .map_err(|e| format!("{e:#}"))
 }
 
 /// The original and its marks belong to the editor's window alone.
@@ -375,7 +426,8 @@ pub fn update_draft(
     state.shelf().mark(capture_id, draft)
 }
 
-/// The marks with their flattened picture, for the shelf to hand out later.
+/// The flattened picture for the marks `update_draft` sent, for the shelf to
+/// hand out later. Refused once they changed again.
 #[tauri::command]
 pub async fn keep_capture(
     app: AppHandle,
@@ -383,7 +435,9 @@ pub async fn keep_capture(
     request: Request<'_>,
 ) -> Result<(), String> {
     editor_only(&window)?;
-    press(&app.state(), &request)?;
+    let state = app.state::<AppState>();
+    let Sent { id, draft, pressed } = receive(&state, &request)?;
+    state.shelf().keep(id, draft, pressed)?;
     shelf_window::changed(&app);
     Ok(())
 }
@@ -414,9 +468,15 @@ fn header<'a>(request: &'a Request<'_>, name: &str) -> Option<&'a str> {
     request.headers().get(name).and_then(|v| v.to_str().ok())
 }
 
-/// Check the picture the editor flattened against its own marks and store
-/// both with the capture they belong to.
-fn press(state: &AppState, request: &Request<'_>) -> Result<(u64, Final), String> {
+/// Marks and the picture made from them, as the editor sent them.
+struct Sent {
+    id: u64,
+    draft: Option<String>,
+    /// The picture, once checked against those marks.
+    pressed: Result<Final, Refused>,
+}
+
+fn receive(state: &AppState, request: &Request<'_>) -> Result<Sent, String> {
     let id = header(request, "x-axio-capture")
         .and_then(|id| id.parse().ok())
         .ok_or("no capture was named")?;
@@ -427,8 +487,17 @@ fn press(state: &AppState, request: &Request<'_>) -> Result<(u64, Final), String
     let size = state.shelf().get(id).ok_or(shelf::GONE)?.original.size();
     // Decoding a large picture takes a while, so the shelf stays unlocked.
     let pressed = picture::press(png, size, draft.as_deref());
-    let finished = state.shelf().finish(id, draft, pressed)?;
-    Ok((id, finished))
+    Ok(Sent { id, draft, pressed })
+}
+
+/// Store the marks and their picture with the capture they belong to, and
+/// answer with what may leave.
+fn press(state: &AppState, request: &Request<'_>) -> Result<(u64, Final, Edition), String> {
+    let Sent { id, draft, pressed } = receive(state, request)?;
+    let mut shelf = state.shelf();
+    let picture = shelf.finish(id, draft, pressed)?;
+    let edition = shelf.get(id).ok_or(shelf::GONE)?.edition();
+    Ok((id, picture, edition))
 }
 
 /// The marks and the picture made from them travel as one message, so they
@@ -484,7 +553,7 @@ pub async fn export_png(
         });
     }
 
-    let (id, picture) = press(&state, &request)?;
+    let (id, picture, edition) = press(&state, &request)?;
     let (path, close) = match action.as_str() {
         "copy" => {
             export::copy(&picture).map_err(|e| format!("{e:#}"))?;
@@ -512,7 +581,7 @@ pub async fn export_png(
         other => return Err(format!("unknown export action {other}")),
     };
     let left = path.clone().map_or(Export::Clipboard, Export::File);
-    state.shelf().exported(id, left, shelf::now());
+    state.shelf().exported(id, edition, left, shelf::now());
     shelf_window::changed(&app);
     Ok(ExportResult {
         action,
@@ -598,19 +667,86 @@ mod tests {
         }
     }
 
+    fn taken(state: &AppState) -> (u64, image::RgbaImage) {
+        let cropped = image::RgbaImage::new(2, 2);
+        let png = capture::encode_png(&cropped).unwrap();
+        (state.shelf().add(png, shelf::now()), cropped)
+    }
+
     #[test]
     fn an_unmarked_capture_that_cannot_be_saved_stays_on_the_shelf_as_work() {
         let state = AppState::default();
-        let cropped = image::RgbaImage::new(2, 2);
-        let id = state
-            .shelf()
-            .add(capture::encode_png(&cropped).unwrap(), shelf::now());
+        let (id, cropped) = taken(&state);
         let settings = Settings {
             file_pattern: "../outside".into(),
             ..Settings::default()
         };
-        assert!(deliver(&state, id, &cropped, false, Some(&settings)).is_err());
+        let delivery = deliver(
+            &state,
+            id,
+            None,
+            Some(&|| save_unmarked(&cropped, &settings)),
+        );
+        assert!(delivery.problem().is_some());
         state.shelf().close(id, true, shelf::now());
         assert!(state.held_capture().is_some());
+    }
+
+    /// The steps are stand-ins: nothing here touches the clipboard or a disk.
+    #[test]
+    fn copying_and_saving_is_done_only_when_both_are() {
+        let (busy, full) = (|| Err("busy".to_string()), || Err("disk full".to_string()));
+        let saved = || Ok("/one.png".to_string());
+        type Case = (
+            Result<(), String>,
+            Result<String, String>,
+            &'static str,
+            &'static str,
+        );
+        let cases: [Case; 3] = [
+            (Ok(()), full(), "not saved", "copied to the clipboard"),
+            (busy(), saved(), "not copied", "saved to /one.png"),
+            (busy(), full(), "not copied or saved", ""),
+        ];
+        for (copied, saved, title, done) in cases {
+            let state = AppState::default();
+            let (id, _) = taken(&state);
+            let delivery = deliver(
+                &state,
+                id,
+                Some(&|_| copied.clone()),
+                Some(&|| saved.clone()),
+            );
+            state.shelf().close(id, true, shelf::now());
+            assert!(state.held_capture().is_some(), "{title}: quitting warns");
+            assert!(!state.shelf().get(id).unwrap().used(), "{title}");
+
+            let problem = delivery.problem().unwrap();
+            assert_eq!(problem.0, format!("The capture was {title}"));
+            assert!(problem.1.contains(done), "{}", problem.1);
+            for error in [copied.err(), saved.clone().err()].into_iter().flatten() {
+                assert!(problem.1.contains(&error), "{}", problem.1);
+            }
+            // What did leave is remembered, for a cover added later.
+            let shelf = state.shelf();
+            let exports = &shelf.get(id).unwrap().exports;
+            assert_eq!(exports.clipboard, title == "not saved");
+            assert_eq!(exports.files.len(), usize::from(title == "not copied"));
+        }
+    }
+
+    #[test]
+    fn a_capture_that_was_copied_and_saved_is_done() {
+        let state = AppState::default();
+        let (id, _) = taken(&state);
+        let save = || Ok("/captures/one.png".to_string());
+        let delivery = deliver(&state, id, Some(&|_| Ok(())), Some(&save));
+        assert_eq!(delivery.problem(), None);
+        assert_eq!(
+            delivery.done,
+            ["copied to the clipboard", "saved to /captures/one.png"]
+        );
+        state.shelf().close(id, true, shelf::now());
+        assert_eq!(state.held_capture(), None);
     }
 }

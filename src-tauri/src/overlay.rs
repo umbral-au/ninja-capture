@@ -76,10 +76,14 @@ pub fn begin_capture(app: AppHandle) {
         let result = app.run_on_main_thread(move || {
             #[cfg(target_os = "macos")]
             unhide(&handle);
-            let mut opened = false;
+            let state = handle.state::<AppState>();
+            let pointer = shelf_window::pointer(&handle);
+            let keyboard = keyboard_display(&geometries, pointer);
+            *state.keyboard.lock().expect("keyboard lock") = keyboard;
+            let mut opened = Vec::new();
             for geometry in geometries {
-                match open_overlay(&handle, geometry) {
-                    Ok(()) => opened = true,
+                match open_overlay(&handle, geometry, keyboard == Some(geometry.index)) {
+                    Ok(()) => opened.push(geometry),
                     Err(error) => {
                         eprintln!("axio-capture: overlay window {}: {error}", geometry.index);
                     }
@@ -87,9 +91,11 @@ pub fn begin_capture(app: AppHandle) {
             }
             // Without an overlay nothing would ever end this capture, and an
             // update or a move waits for its end.
-            if !opened {
-                cancel(&handle);
+            if opened.is_empty() {
+                return cancel(&handle);
             }
+            let keyboard = keyboard_display(&opened, pointer);
+            *state.keyboard.lock().expect("keyboard lock") = keyboard;
         });
         if result.is_err() {
             finish(&app);
@@ -122,8 +128,12 @@ pub fn logical(geometry: ScreenGeometry) -> Frame {
     }
 }
 
-fn open_overlay(app: &AppHandle, geometry: ScreenGeometry) -> tauri::Result<()> {
-    let label = format!("{OVERLAY_PREFIX}{}", geometry.index);
+fn label(index: usize) -> String {
+    format!("{OVERLAY_PREFIX}{index}")
+}
+
+fn open_overlay(app: &AppHandle, geometry: ScreenGeometry, focused: bool) -> tauri::Result<()> {
+    let label = label(geometry.index);
     let url = WebviewUrl::App(format!("overlay.html?monitor={}", geometry.index).into());
 
     // Size and position go through the builder, in logical units, so the
@@ -141,7 +151,7 @@ fn open_overlay(app: &AppHandle, geometry: ScreenGeometry) -> tauri::Result<()> 
         .skip_taskbar(true)
         .visible_on_all_workspaces(true)
         .accept_first_mouse(true)
-        .focused(true)
+        .focused(focused)
         .position(frame.x, frame.y)
         .inner_size(frame.width, frame.height)
         // Shown by `overlay_show` once the page has drawn the frozen screen,
@@ -166,6 +176,53 @@ fn open_overlay(app: &AppHandle, geometry: ScreenGeometry) -> tauri::Result<()> 
         }
     });
     Ok(())
+}
+
+/// The display whose overlay takes the keyboard: the one the pointer is on, or
+/// else the first. The pointer is in the units of the geometry.
+fn keyboard_display(geometries: &[ScreenGeometry], pointer: Option<(f64, f64)>) -> Option<usize> {
+    let is_pointed = |display: &&ScreenGeometry| {
+        pointer.is_some_and(|(x, y)| {
+            let (left, top) = (f64::from(display.x), f64::from(display.y));
+            (left..left + f64::from(display.width)).contains(&x)
+                && (top..top + f64::from(display.height)).contains(&y)
+        })
+    };
+    let display = geometries.iter().find(is_pointed);
+    display.or(geometries.first()).map(|display| display.index)
+}
+
+fn takes_keyboard(keyboard: Option<usize>, overlay: &str) -> bool {
+    keyboard.is_some_and(|index| label(index) == overlay)
+}
+
+/// Show an overlay whose page has drawn the screen. The pages finish in any
+/// order, and one that took the keyboard late would clear a frame somebody
+/// had already placed on another display.
+pub fn reveal(window: &WebviewWindow) -> tauri::Result<()> {
+    let state = window.state::<AppState>();
+    let keyboard = *state.keyboard.lock().expect("keyboard lock");
+    if takes_keyboard(keyboard, window.label()) {
+        window.show()?;
+        return window.set_focus();
+    }
+    // `show` would give it the keyboard as well on macOS. Elsewhere it was
+    // created without the focus, which its first `show` respects.
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_app_kit::NSWindow;
+
+        let this = window.clone();
+        window.run_on_main_thread(move || {
+            if let Ok(ptr) = this.ns_window() {
+                // SAFETY: as in `raise_above_menu_bar`.
+                let ns_window: &NSWindow = unsafe { &*ptr.cast::<NSWindow>() };
+                ns_window.orderFrontRegardless();
+            }
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    window.show()
 }
 
 /// Log where an overlay actually ended up, for placement bugs.
@@ -394,5 +451,49 @@ pub fn open_file(app: &AppHandle, path: &std::path::Path) {
                     .blocking_show();
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two displays side by side, the second one left of the first.
+    fn displays() -> [ScreenGeometry; 2] {
+        [(0, 0), (1, -1280)].map(|(index, x)| ScreenGeometry {
+            index,
+            x,
+            y: 0,
+            width: 1280,
+            height: 800,
+            scale_factor: 2.0,
+        })
+    }
+
+    /// The pages finish drawing in any order, and the last one used to win.
+    #[test]
+    fn one_overlay_takes_the_keyboard_whichever_is_ready_first() {
+        for (pointer, expected) in [
+            (Some((10.0, 10.0)), 0),
+            (Some((-1.0, 799.0)), 1),
+            (Some((5000.0, 10.0)), 0),
+            (None, 0),
+        ] {
+            let keyboard = keyboard_display(&displays(), pointer);
+            for ready in [[0, 1], [1, 0]] {
+                let taken: Vec<usize> = ready
+                    .into_iter()
+                    .filter(|index| takes_keyboard(keyboard, &label(*index)))
+                    .collect();
+                assert_eq!(taken, [expected], "{pointer:?}, {ready:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_display_without_an_overlay_is_not_given_the_keyboard() {
+        let [_, second] = displays();
+        assert_eq!(keyboard_display(&[second], Some((10.0, 10.0))), Some(1));
+        assert_eq!(keyboard_display(&[], None), None);
     }
 }

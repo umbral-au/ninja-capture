@@ -45,6 +45,8 @@ pub struct AppState {
     pub screens: Mutex<Vec<Screen>>,
     shelf: Mutex<Shelf>,
     clips: Mutex<History>,
+    /// The display whose overlay takes the keyboard.
+    pub keyboard: Mutex<Option<usize>>,
     pub selection: Selection,
     pub endings: Endings,
     /// Whether the editor was visible when the capture began, so a cancel

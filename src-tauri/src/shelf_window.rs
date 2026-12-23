@@ -9,7 +9,7 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, Webvi
 
 use crate::picture::Final;
 use crate::placement::{self, Frame};
-use crate::shelf::{self, Export, Item};
+use crate::shelf::{self, Edition, Export, Item};
 use crate::state::AppState;
 use crate::{clipboard, commands, export, island, overlay};
 
@@ -104,17 +104,20 @@ fn open(app: &AppHandle) -> tauri::Result<()> {
     window.set_focus()
 }
 
+/// Where the pointer is, in the units displays are looked up in.
+pub fn pointer(app: &AppHandle) -> Option<(f64, f64)> {
+    let at = app.cursor_position().ok()?;
+    // macOS scales the pointer by the primary display and looks displays up
+    // in points; the others use physical pixels for both.
+    #[cfg(target_os = "macos")]
+    let at = at.to_logical::<f64>(app.primary_monitor().ok().flatten()?.scale_factor());
+    Some((at.x, at.y))
+}
+
 /// The usable part of the display the pointer is on, in logical units.
 fn active_work_area(app: &AppHandle) -> Option<Frame> {
-    let primary = app.primary_monitor().ok().flatten();
-    let pointer = app.cursor_position().ok().and_then(|at| {
-        // macOS scales the pointer by the primary display and looks displays
-        // up in points; the others use physical pixels for both.
-        #[cfg(target_os = "macos")]
-        let at = at.to_logical::<f64>(primary.as_ref()?.scale_factor());
-        app.monitor_from_point(at.x, at.y).ok().flatten()
-    });
-    let monitor = pointer.or(primary)?;
+    let pointed = pointer(app).and_then(|(x, y)| app.monitor_from_point(x, y).ok().flatten());
+    let monitor = pointed.or_else(|| app.primary_monitor().ok().flatten())?;
     let scale = monitor.scale_factor();
     let area = monitor.work_area();
     Some(Frame::logical(area.position, area.size, scale))
@@ -190,10 +193,12 @@ pub fn shelf_list(window: WebviewWindow, state: State<'_, AppState>) -> Result<V
         .collect())
 }
 
-fn finished(state: &AppState, id: u64) -> Result<Final, String> {
+/// The picture to hand out, and which marks are in it.
+fn finished(state: &AppState, id: u64) -> Result<(Final, Edition), String> {
     let shelf = state.shelf();
     let item = shelf.get(id).ok_or(shelf::GONE)?;
-    item.finished().ok_or_else(|| shelf::UNFINISHED.into())
+    let picture = item.finished().ok_or(shelf::UNFINISHED)?;
+    Ok((picture, item.edition()))
 }
 
 #[tauri::command]
@@ -203,7 +208,7 @@ pub async fn shelf_thumbnail(
     id: u64,
 ) -> Result<Response, String> {
     shelf_only(&window)?;
-    let picture = finished(&app.state(), id)?;
+    let (picture, _) = finished(&app.state(), id)?;
     picture
         .thumbnail(THUMBNAIL)
         .map(Response::new)
@@ -215,8 +220,11 @@ pub async fn shelf_thumbnail(
 pub async fn shelf_copy(app: AppHandle, window: WebviewWindow, id: u64) -> Result<bool, String> {
     shelf_only(&window)?;
     let state = app.state::<AppState>();
-    export::copy(&finished(&state, id)?).map_err(|e| format!("{e:#}"))?;
-    state.shelf().exported(id, Export::Clipboard, shelf::now());
+    let (picture, edition) = finished(&state, id)?;
+    export::copy(&picture).map_err(|e| format!("{e:#}"))?;
+    state
+        .shelf()
+        .exported(id, edition, Export::Clipboard, shelf::now());
     changed(&app);
     Ok(state.settings().close_on_copy)
 }
@@ -226,10 +234,11 @@ pub async fn shelf_copy(app: AppHandle, window: WebviewWindow, id: u64) -> Resul
 pub async fn shelf_save(app: AppHandle, window: WebviewWindow, id: u64) -> Result<String, String> {
     shelf_only(&window)?;
     let state = app.state::<AppState>();
-    let path = commands::save(&finished(&state, id)?, &state.settings())?;
+    let (picture, edition) = finished(&state, id)?;
+    let path = commands::save(&picture, &state.settings())?;
     state
         .shelf()
-        .exported(id, Export::File(path.clone()), shelf::now());
+        .exported(id, edition, Export::File(path.clone()), shelf::now());
     changed(&app);
     Ok(path)
 }
@@ -329,7 +338,8 @@ mod tests {
         assert_eq!((card.marks, card.covers), (1, 1));
         assert!(!card.ready && !card.used && card.leaves.is_none());
 
-        shelf.exported(id, Export::Clipboard, 1);
+        let edition = shelf.get(id).unwrap().edition();
+        shelf.exported(id, edition, Export::Clipboard, 1);
         let card = |open| Card::new(shelf.get(id).unwrap(), open);
         assert_eq!(card(true).leaves, None, "not while the editor shows it");
         assert_eq!(card(false).leaves, Some(1 + shelf::KEEP_MS));

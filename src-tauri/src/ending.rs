@@ -528,10 +528,14 @@ mod tests {
 
         let state = AppState::default();
         state.take_capture();
-        let id = state.shelf().current().unwrap().id;
+        let (id, edition) = {
+            let shelf = state.shelf();
+            let item = shelf.current().unwrap();
+            (item.id, item.edition())
+        };
         state
             .shelf()
-            .exported(id, crate::shelf::Export::Clipboard, 0);
+            .exported(id, edition, crate::shelf::Export::Clipboard, 0);
         assert!(confirm_quit(&state, |_| panic!("it was copied")));
     }
 
