@@ -128,6 +128,10 @@ Read `AGENTS.md` for the module map. The shape:
   becomes `/`, both as typed and once expanded. Automatic saves claim a name
   with `export::save_new` (exclusive create, `-2`, `-3`, ... or the next
   `%n%`), so they never replace a file; Save As still may.
+- **Attachment** (`handoff.rs`): Export attachment writes the flattened
+  PNG and a six-field manifest, both named by the image hash. The
+  [attachment format](attachment-format.md) is the contract for readers.
+  No program reads it yet.
 - **Updater** (`updater.rs`), **permission** (`permission.rs`), **install**
   (`install.rs`), **discard** (`discard.rs`), **hotkey**, **tray**, **cli**:
   each a small file.

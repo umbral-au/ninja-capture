@@ -657,7 +657,7 @@ async function doExport(action: ExportAction): Promise<void> {
         setStatus("Copied to clipboard");
         break;
       case "handoff":
-        setStatus("Attachment ready — in Axio, choose Start Codex with Capture", result.path);
+        setStatus("Attachment ready", result.path);
         break;
       case "save":
       case "save-as":

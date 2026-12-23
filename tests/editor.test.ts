@@ -67,6 +67,7 @@ test("attachment result renders a literal path and reveal uses the native action
   vi.mocked(ipc.exportPng).mockResolvedValue({ action: "handoff", path });
   click("handoff");
   await vi.waitFor(() => expect(status()).toContain("Attachment ready"));
+  expect(element("status-text").firstChild!.textContent).toBe("Attachment ready");
   expect(ipc.exportPng).toHaveBeenCalledWith(expect.any(Blob), "handoff");
   expect(element("status-text").querySelector("img")).toBeNull();
   const link = element("status-text").querySelector("a")!;
