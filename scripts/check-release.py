@@ -4,6 +4,11 @@ import os
 from pathlib import Path
 import re
 import sys
+
+if sys.version_info < (3, 11):
+    found = "{}.{}".format(*sys.version_info)
+    sys.exit(f"check-release.py needs Python 3.11 or newer, not {found} at {sys.executable}")
+
 import tomllib
 
 root = Path(__file__).resolve().parents[1]
