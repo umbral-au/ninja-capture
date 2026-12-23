@@ -120,6 +120,11 @@ fn active_work_area(app: &AppHandle) -> Option<Frame> {
     Some(Frame::logical(area.position, area.size, scale))
 }
 
+pub fn is_visible(app: &AppHandle) -> bool {
+    app.get_webview_window(SHELF_LABEL)
+        .is_some_and(|window| window.is_visible().unwrap_or(false))
+}
+
 /// Close it without keeping the focus from the app the user came from.
 pub fn close(app: &AppHandle) -> bool {
     app.get_webview_window(SHELF_LABEL)

@@ -337,7 +337,11 @@ fn open_editor(app: &AppHandle, frame: Option<Frame>) {
                     tauri::WindowEvent::Destroyed => {
                         let app = this.app_handle().clone();
                         app.state::<AppState>().shelf().release();
-                        restore_focus(&app);
+                        // Hiding the app would take an open shelf with it. The
+                        // shelf gets the focus by itself then.
+                        if !shelf_window::is_visible(&app) {
+                            restore_focus(&app);
+                        }
                         std::thread::spawn(move || {
                             std::thread::sleep(Duration::from_millis(100));
                             let mode = app.state::<AppState>().settings().dock_icon;

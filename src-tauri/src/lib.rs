@@ -8,6 +8,8 @@
 mod capture;
 mod cli;
 mod clipboard;
+// The history is for macOS; elsewhere only the tests use its rules.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod clips;
 mod commands;
 mod discard;
@@ -22,6 +24,7 @@ mod overlay;
 mod permission;
 mod picture;
 mod placement;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod secrets;
 mod selection;
 mod settings;
