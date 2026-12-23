@@ -14,6 +14,7 @@ mod export;
 mod handoff;
 mod hotkey;
 mod install;
+mod island;
 mod naming;
 mod overlay;
 mod permission;
@@ -24,10 +25,13 @@ mod settings;
 mod shelf;
 mod shelf_window;
 mod state;
+mod toolkit;
 mod tray;
 mod updater;
 
+use hotkey::Action;
 use tauri::Manager;
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 /// The default hotkey. `Cmd+Shift+3/4/5` belong to macOS and `PrintScreen`
 /// does not exist on Mac keyboards; `2` sits in that row, is unassigned by the
@@ -63,9 +67,15 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle().clone();
             let loaded = settings::load(&handle);
-            if let Err(error) = hotkey::register(&handle, &loaded.shortcut) {
+            if let Err(error) = hotkey::bind(&handle, Action::Capture, Some(&loaded.shortcut)) {
                 eprintln!("axio-capture: {error}; falling back to {CAPTURE_SHORTCUT}");
-                hotkey::register(&handle, CAPTURE_SHORTCUT)?;
+                hotkey::bind(&handle, Action::Capture, Some(CAPTURE_SHORTCUT))?;
+            }
+            let (toolkit, unread) = toolkit::load(&toolkit::path(&handle)?);
+            let shelf_shortcut = toolkit.shelf_shortcut.as_deref();
+            if let Err(error) = hotkey::bind(&handle, Action::Shelf, shelf_shortcut) {
+                // The tray opens the shelf as well.
+                eprintln!("axio-capture: {error}");
             }
             // The initial policy must be set on `App` before the loop runs:
             // tao applies it in applicationDidFinishLaunching, after this.
@@ -76,9 +86,22 @@ pub fn run() {
                 .settings
                 .lock()
                 .expect("settings lock") = loaded;
+            *app.state::<state::AppState>()
+                .toolkit
+                .lock()
+                .expect("toolkit lock") = toolkit;
+            if let Some(unread) = unread {
+                handle
+                    .dialog()
+                    .message(unread)
+                    .title("Some settings could not be read")
+                    .kind(MessageDialogKind::Warning)
+                    .show(|_| {});
+            }
             tray::install(&handle)?;
             cli::handle(&handle, std::env::args().skip(1), None, false);
             shelf_window::sweep(handle.clone());
+            island::apply(&handle);
             let startup = handle.clone();
             std::thread::spawn(move || {
                 install::offer_move_to_applications(&startup);
@@ -101,6 +124,8 @@ pub fn run() {
             commands::app_info,
             commands::get_settings,
             commands::set_settings,
+            commands::get_toolkit,
+            commands::set_toolkit,
             commands::pick_save_dir,
             commands::preview_file_name,
             commands::naming_tokens,
@@ -113,6 +138,8 @@ pub fn run() {
             shelf_window::shelf_remove,
             shelf_window::shelf_clear,
             shelf_window::shelf_close,
+            island::island_counts,
+            island::island_open,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Axio Capture")

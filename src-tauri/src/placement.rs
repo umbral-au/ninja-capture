@@ -1,5 +1,7 @@
 //! Where windows go, in the logical units the window builder takes.
 
+use tauri::{PhysicalPosition, PhysicalSize};
+
 use crate::capture::Selection;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -11,6 +13,30 @@ pub struct Frame {
 }
 
 impl Frame {
+    /// From the physical pixels a window or a display reports.
+    pub fn logical(position: PhysicalPosition<i32>, size: PhysicalSize<u32>, scale: f64) -> Self {
+        let position = position.to_logical::<f64>(scale);
+        let size = size.to_logical::<f64>(scale);
+        Self {
+            x: position.x,
+            y: position.y,
+            width: size.width,
+            height: size.height,
+        }
+    }
+
+    /// The same place, but for the rounding between units.
+    pub fn is_near(&self, other: &Frame) -> bool {
+        [
+            self.x - other.x,
+            self.y - other.y,
+            self.width - other.width,
+            self.height - other.height,
+        ]
+        .iter()
+        .all(|apart| apart.abs() <= 1.0)
+    }
+
     fn right(&self) -> f64 {
         self.x + self.width
     }
@@ -36,6 +62,7 @@ const TITLE_BAR: f64 = 28.0;
 /// Room around the picture for the editor's tools and status line.
 const AROUND: (f64, f64) = (48.0, 180.0);
 const SHELF: (f64, f64) = (400.0, 520.0);
+const ISLAND: (f64, f64) = (120.0, 20.0);
 /// Wide enough for the short toolbar in two rows.
 const COMPACT_WIDTH: f64 = 760.0;
 
@@ -105,6 +132,34 @@ pub fn shelf(area: Frame) -> Frame {
         y: area.y,
         width,
         height,
+    }
+}
+
+/// What is left of a display's top edge beside its notch, and how far down
+/// the notch reaches. All zero without one.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Notch {
+    pub left: f64,
+    pub right: f64,
+    pub height: f64,
+}
+
+/// The island below the notch, or a tab at the top of `work` without one.
+pub fn island(screen: Frame, work: Frame, notch: Notch) -> Frame {
+    let across = screen.width - notch.left - notch.right;
+    if notch.height > 0.0 && notch.left > 0.0 && notch.right > 0.0 && across > 0.0 {
+        return Frame {
+            x: screen.x + notch.left,
+            y: screen.y + notch.height,
+            width: across,
+            height: ISLAND.1,
+        };
+    }
+    Frame {
+        x: work.x + (work.width - ISLAND.0) / 2.0,
+        y: work.y,
+        width: ISLAND.0,
+        height: ISLAND.1,
     }
 }
 
@@ -195,6 +250,62 @@ mod tests {
         assert_eq!(shelf(EXTERNAL), at(-1480.0, -300.0, 400.0, 520.0));
         let small = at(0.0, 25.0, 360.0, 300.0);
         assert!(small.holds(&outer(shelf(small))));
+    }
+
+    /// A 14-inch laptop: the menu bar is as high as the notch.
+    const NOTCHED: Frame = Frame {
+        x: 0.0,
+        y: 0.0,
+        width: 1512.0,
+        height: 982.0,
+    };
+    const NOTCH: Notch = Notch {
+        left: 663.0,
+        right: 664.0,
+        height: 32.0,
+    };
+
+    #[test]
+    fn the_island_hangs_from_the_notch_and_is_as_wide() {
+        let work = at(0.0, 33.0, 1512.0, 949.0);
+        assert_eq!(island(NOTCHED, work, NOTCH), at(663.0, 32.0, 185.0, 20.0));
+        // The Dock on the left narrows the work area, not the screen.
+        let docked = at(80.0, 33.0, 1432.0, 949.0);
+        assert_eq!(island(NOTCHED, docked, NOTCH), island(NOTCHED, work, NOTCH));
+    }
+
+    #[test]
+    fn without_a_notch_the_island_is_a_tab_under_the_menu_bar() {
+        let none = Notch::default();
+        let work = at(-2560.0, -275.0, 2560.0, 1415.0);
+        assert_eq!(
+            island(EXTERNAL, work, none),
+            at(-1340.0, -275.0, 120.0, 20.0)
+        );
+    }
+
+    #[test]
+    fn a_notch_that_makes_no_sense_counts_as_none() {
+        let work = at(0.0, 33.0, 1512.0, 949.0);
+        let tab = island(NOTCHED, work, Notch::default());
+        for notch in [
+            Notch { left: 0.0, ..NOTCH },
+            Notch {
+                right: 0.0,
+                ..NOTCH
+            },
+            Notch {
+                height: 0.0,
+                ..NOTCH
+            },
+            Notch {
+                left: 900.0,
+                right: 900.0,
+                height: 32.0,
+            },
+        ] {
+            assert_eq!(island(NOTCHED, work, notch), tab, "{notch:?}");
+        }
     }
 
     #[test]

@@ -11,12 +11,14 @@ import {
   exportPng,
   fetchBitmap,
   getSettings,
+  getToolkit,
   keepCapture,
   namingTokens,
   onEditorClose,
   pickSaveDir,
   previewFileName,
   setSettings,
+  setToolkit,
   startCapture,
   updateDraft,
   type ExportAction,
@@ -1021,7 +1023,10 @@ function openSettings(): void {
   field<HTMLInputElement>("notify").checked = current.notify;
   field<HTMLSelectElement>("dock_icon").value = current.dock_icon;
   field<HTMLInputElement>("check_updates").checked = current.check_updates;
-  $("dock-row").hidden = !navigator.platform.toLowerCase().includes("mac");
+  const mac = navigator.platform.toLowerCase().includes("mac");
+  $("dock-row").hidden = !mac;
+  for (const element of toolkitFields.querySelectorAll<HTMLElement>("[data-mac]")) element.hidden = !mac;
+  void openToolkit();
   void updatePatternPreview();
   settingsError.hidden = true;
   panel.hidden = false;
@@ -1030,6 +1035,32 @@ function openSettings(): void {
 
 function closeSettings(): void {
   panel.hidden = true;
+}
+
+/** Settings for the shelf. Disabled until they are read, so blanks never replace them. */
+const toolkitFields = $<HTMLFieldSetElement>("toolkit");
+
+async function openToolkit(): Promise<void> {
+  toolkitFields.disabled = true;
+  try {
+    const current = await getToolkit();
+    field<HTMLInputElement>("shelf_shortcut").value = current.shelf_shortcut ?? "";
+    field<HTMLInputElement>("island").checked = current.island;
+    toolkitFields.disabled = false;
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+async function saveToolkit(): Promise<void> {
+  if (toolkitFields.disabled) return;
+  const shortcut = field<HTMLInputElement>("shelf_shortcut").value.trim();
+  await setToolkit({
+    // Read again: the shelf may have changed the rest since the panel opened.
+    ...await getToolkit(),
+    shelf_shortcut: shortcut === "" ? null : shortcut,
+    island: field<HTMLInputElement>("island").checked,
+  });
 }
 
 function readForm(): Settings {
@@ -1101,6 +1132,7 @@ form.addEventListener("submit", (event) => {
   void (async () => {
     try {
       settings = await setSettings(readForm());
+      await saveToolkit();
       closeSettings();
       applyShortcutHint(settings.shortcut);
       setStatus("Settings saved");

@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Editor, overlay and shelf windows: core IPC only. Shortcuts, dialogs, clipboard and files are driven from Rust.",
-  "windows": ["editor", "overlay-*", "shelf"],
+  "description": "Editor, overlay, shelf and island windows: core IPC only. Shortcuts, dialogs, clipboard and files are driven from Rust.",
+  "windows": ["editor", "overlay-*", "shelf", "island"],
   "permissions": ["core:default", "core:window:allow-close", "core:window:allow-set-focus"]
 }

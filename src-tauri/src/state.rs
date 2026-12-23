@@ -4,9 +4,11 @@ use std::sync::{Mutex, MutexGuard};
 use image::RgbaImage;
 
 use crate::ending::Endings;
+use crate::hotkey::Bindings;
 use crate::selection::Selection;
 use crate::settings::Settings;
 use crate::shelf::Shelf;
+use crate::toolkit::Toolkit;
 
 /// One monitor, frozen at the moment the hotkey fired.
 pub struct Screen {
@@ -47,6 +49,8 @@ pub struct AppState {
     /// can put it back.
     pub editor_was_visible: AtomicBool,
     pub settings: Mutex<Settings>,
+    pub toolkit: Mutex<Toolkit>,
+    pub bindings: Mutex<Bindings>,
 }
 
 impl AppState {
@@ -77,6 +81,10 @@ impl AppState {
 
     pub fn settings(&self) -> Settings {
         self.settings.lock().expect("settings lock").clone()
+    }
+
+    pub fn toolkit(&self) -> Toolkit {
+        self.toolkit.lock().expect("toolkit lock").clone()
     }
 }
 

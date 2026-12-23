@@ -63,6 +63,25 @@ export function setSettings(settings: Settings): Promise<Settings> {
   return invoke<Settings>("set_settings", { settings });
 }
 
+/** Kept in its own file, because older versions reject what they do not know. */
+export interface Toolkit {
+  schema: number;
+  shelf_shortcut: string | null;
+  island: boolean;
+  clipboard: boolean;
+  clipboard_paused: boolean;
+  clipboard_skip: string[];
+}
+
+export function getToolkit(): Promise<Toolkit> {
+  return invoke<Toolkit>("get_toolkit");
+}
+
+/** Rejects with a human-readable message when the shortcut is refused. */
+export function setToolkit(toolkit: Toolkit): Promise<Toolkit> {
+  return invoke<Toolkit>("set_toolkit", { toolkit });
+}
+
 /** Rejects with a message when the pattern is invalid. */
 export function previewFileName(pattern: string): Promise<string> {
   return invoke<string>("preview_file_name", { pattern });
@@ -238,4 +257,18 @@ export function shelfClear(): Promise<void> {
 
 export function shelfClose(): Promise<void> {
   return invoke("shelf_close");
+}
+
+export interface IslandCounts {
+  captures: number;
+  /** Neither copied nor saved. */
+  waiting: number;
+}
+
+export function islandCounts(): Promise<IslandCounts> {
+  return invoke("island_counts");
+}
+
+export function islandOpen(): Promise<void> {
+  return invoke("island_open");
 }

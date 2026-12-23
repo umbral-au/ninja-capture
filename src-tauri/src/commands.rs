@@ -7,11 +7,13 @@ use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
+use crate::hotkey::Action;
 use crate::picture::{self, Final};
 use crate::settings::{AfterCapture, Settings};
 use crate::shelf::{self, Export, Exports};
 use crate::state::AppState;
-use crate::{capture, export, hotkey, naming, overlay, placement, settings, shelf_window};
+use crate::toolkit::{self, Toolkit};
+use crate::{capture, export, hotkey, island, naming, overlay, placement, settings, shelf_window};
 
 #[derive(Serialize)]
 pub struct AppInfo {
@@ -53,7 +55,7 @@ pub fn set_settings(
     settings::commit(
         &previous,
         &settings,
-        |shortcut| hotkey::register(&app, shortcut),
+        |shortcut| hotkey::bind(&app, Action::Capture, Some(shortcut)),
         |next| settings::save(&app, next).map_err(|e| format!("{e:#}")),
     )?;
     if settings.launch_at_login != previous.launch_at_login
@@ -63,6 +65,37 @@ pub fn set_settings(
     }
     *state.settings.lock().map_err(|e| e.to_string())? = settings.clone();
     Ok(settings)
+}
+
+#[tauri::command]
+pub fn get_toolkit(state: State<'_, AppState>) -> Toolkit {
+    state.toolkit()
+}
+
+/// The shortcut goes first because the operating system may refuse it, and
+/// goes back when the file cannot be written.
+#[tauri::command]
+pub fn set_toolkit(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    toolkit: Toolkit,
+) -> Result<Toolkit, String> {
+    editor_only(&window)?;
+    let toolkit = toolkit.tidy();
+    let previous = state.toolkit();
+    let bind =
+        |toolkit: &Toolkit| hotkey::bind(&app, Action::Shelf, toolkit.shelf_shortcut.as_deref());
+    bind(&toolkit)?;
+    if let Err(error) = toolkit::path(&app).and_then(|path| toolkit::save(&path, &toolkit)) {
+        return Err(settings::with_rollback(
+            format!("{error:#}"),
+            bind(&previous),
+        ));
+    }
+    *state.toolkit.lock().map_err(|e| e.to_string())? = toolkit.clone();
+    island::apply(&app);
+    Ok(toolkit)
 }
 
 /// What a pattern would produce right now, for the settings panel.
@@ -178,6 +211,7 @@ pub async fn overlay_confirm(
 
     let png = capture::encode_png(&cropped).map_err(|e| format!("{e:#}"))?;
     let id = state.shelf().add(png, shelf::now());
+    shelf_window::changed(&app);
 
     overlay::finish(&app);
     state.editor_was_visible.store(false, Ordering::SeqCst);

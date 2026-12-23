@@ -11,7 +11,7 @@ use crate::picture::Final;
 use crate::placement::{self, Frame};
 use crate::shelf::{self, Export, Item};
 use crate::state::AppState;
-use crate::{commands, export, overlay};
+use crate::{commands, export, island, overlay};
 
 pub const SHELF_LABEL: &str = "shelf";
 const THUMBNAIL: u32 = 320;
@@ -30,6 +30,8 @@ pub fn sweep(app: AppHandle) {
             if app.state::<AppState>().shelf().expire(shelf::now()) {
                 changed(&app);
             }
+            // The displays may have been rearranged without moving it.
+            island::apply(&app);
         }
     });
 }
@@ -52,6 +54,19 @@ pub fn show(app: &AppHandle) {
         }
         if let Err(error) = open(&handle) {
             eprintln!("axio-capture: shelf window: {error}");
+        }
+    });
+}
+
+/// The shortcut closes the shelf it opened.
+pub fn toggle(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let focused = handle
+            .get_webview_window(SHELF_LABEL)
+            .is_some_and(|window| window.is_focused().unwrap_or(false));
+        if !(focused && close(&handle)) {
+            show(&handle);
         }
     });
 }
@@ -101,14 +116,7 @@ fn active_work_area(app: &AppHandle) -> Option<Frame> {
     let monitor = pointer.or(primary)?;
     let scale = monitor.scale_factor();
     let area = monitor.work_area();
-    let position = area.position.to_logical::<f64>(scale);
-    let size = area.size.to_logical::<f64>(scale);
-    Some(Frame {
-        x: position.x,
-        y: position.y,
-        width: size.width,
-        height: size.height,
-    })
+    Some(Frame::logical(area.position, area.size, scale))
 }
 
 /// Close it without keeping the focus from the app the user came from.

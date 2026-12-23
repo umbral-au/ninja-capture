@@ -8,6 +8,12 @@
   256 MB, only in memory. A copied or saved capture leaves after 8 hours or
   when room is needed. One you have not used is never pushed out: Capture
   tells you the shelf is full before it freezes the screen.
+- The shelf can have its own shortcut. Set it in Settings; there is none
+  until you do.
+- macOS: turn on **Show the shelf at the notch** for a small tab that counts
+  your captures and opens the shelf. Without a notch it sits under the menu
+  bar. It is off until you turn it on, never takes the focus while you type
+  and hides during a capture.
 - The editor opens beside the area you captured, with the five most used
   tools in view and the rest under **More**. **Keep** closes it and leaves
   the capture on the shelf.

@@ -125,6 +125,23 @@
             <option value="always">Always</option>
           </select>
         </label>
+        <fieldset id="toolkit" disabled>
+          <legend>Shelf</legend>
+          <label class="row">
+            <span>Shelf shortcut</span>
+            <input type="text" name="shelf_shortcut" spellcheck="false" placeholder="None" />
+          </label>
+          <div data-mac>
+            <label class="row check">
+              <input type="checkbox" name="island" />
+              <span>Show the shelf at the notch</span>
+            </label>
+            <p class="help">
+              Without a notch it is a small tab under the menu bar. Leave it off if macOS already
+              uses your notch. The menu bar icon and the shortcut open the same shelf.
+            </p>
+          </div>
+        </fieldset>
         <p class="help">The last tool, colour and width you used are remembered automatically.</p>
         <p class="help" id="settings-path"></p>
         <p class="error" id="settings-error" hidden></p>

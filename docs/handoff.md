@@ -121,6 +121,10 @@ Read `AGENTS.md` for the module map. The shape:
 - **Shelf** (`shelf.rs`, `shelf_window.rs`, `src/shelf/main.ts`): captures with
   their marks, in memory. The rules are in `shelf.rs` and have no window or
   clock in them. The page gets finished thumbnails and counts, nothing else.
+- **Island** (`island.rs`, `src/island/main.ts`): a count and a click that
+  opens the shelf, on the main display of a Mac. It exists only while it is
+  turned on, and `overlay.rs` hides it before a capture and brings it back
+  when the selection ends.
 - **IPC** (`commands.rs`, `src/shared/ipc.ts`): images cross as raw bytes,
   never base64. Export takes the marks and the PNG made from them in one raw
   body (`unframe`), with the action and the capture in headers.
@@ -130,6 +134,11 @@ Read `AGENTS.md` for the module map. The shape:
   field. `apply_system` pushes the login item and the Dock policy.
   `commit` registers a new hotkey before writing the file and puts the old
   one back if either step fails.
+- **Shelf settings** (`toolkit.rs`): `toolkit.json`, with a schema number,
+  written to a new file and renamed. Unreadable files are set aside and
+  everything in them is off.
+- **Shortcuts** (`hotkey.rs`): one per action. The new one is registered before
+  the old one goes, and two actions cannot share one.
 - **Naming** (`naming.rs`): `%year%/%month%/shot-%time%` patterns; unknown
   tokens survive verbatim so typos are visible. Names are checked after `\`
   becomes `/`, both as typed and once expanded. Automatic saves claim a name
@@ -189,6 +198,13 @@ Read `AGENTS.md` for the module map. The shape:
   `Shelf::at_risk` is `None` once everything is copied, saved or let go, and
   otherwise a number that rises when there is more to lose. A person who
   agreed to lose what was there is asked again only if something was added.
+- **New settings stay out of `settings.json`.** 0.2.1 replaces that file with
+  defaults when it meets a value it does not know, so somebody going back
+  would lose their shortcut and folder.
+- **The island is a plain window below the notch.** It uses no private calls,
+  no permission and no mouse watcher. macOS does not say whether it uses the
+  notch itself, so the island is off by default and the panel says when to
+  leave it off. Rounded corners would need a private transparency setting.
 - **A full shelf refuses before the screen freezes.** Refusing afterwards
   would leave the new capture with nowhere to go.
 - **Selections and installs take turns.** `Selection` is free, selecting or
@@ -250,6 +266,12 @@ check that the next one is refused before the screen freezes. Check that the
 shelf and editor never appear in a capture, that the editor opens beside the
 region on each display, and that closing either returns focus. Press ⌘Q with
 the editor open and with only the shelf open.
+
+**Island check, not run yet.** On a Mac with a notch and on one without: it
+touches the notch or sits under the menu bar, stays out of full-screen apps,
+and never interrupts typing when it appears. It stays on show after the shelf
+closes and the focus goes back, is absent from captures, and follows the main
+display when one is unplugged or rearranged.
 
 **Display scale check.** Move the editor from 2× to 1× and back at a fixed
 window size. A 1280 × 640 image in a 1100 × 604 stage should occupy

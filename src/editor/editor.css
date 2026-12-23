@@ -263,6 +263,16 @@ kbd {
   font-weight: 600;
 }
 
+#settings fieldset {
+  display: contents;
+}
+
+#settings legend {
+  margin-bottom: 8px;
+  padding: 0;
+  font-weight: 600;
+}
+
 #settings .row {
   display: flex;
   flex-direction: column;
@@ -308,7 +318,7 @@ kbd {
   margin: 0 0 10px;
   color: var(--muted);
   font-size: 12px;
-  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 
 #settings code {

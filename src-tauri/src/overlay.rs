@@ -10,7 +10,7 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use crate::capture;
 use crate::placement::{EDITOR_MAX, EDITOR_MIN, Frame};
 use crate::state::{AppState, FocusTarget, ScreenGeometry};
-use crate::{shelf, shelf_window};
+use crate::{island, shelf, shelf_window};
 
 pub const EDITOR_LABEL: &str = "editor";
 const OVERLAY_PREFIX: &str = "overlay-";
@@ -27,13 +27,13 @@ pub fn begin_capture(app: AppHandle) {
         let state = app.state::<AppState>();
 
         if crate::permission::ensure_screen_capture(&app).is_err() {
-            state.selection.end();
+            end_selection(&app);
             return;
         }
 
         // Say so before the screen freezes, while nothing is lost yet.
         if !state.shelf().has_room(shelf::now()) {
-            state.selection.end();
+            end_selection(&app);
             explain_full(&app);
             return;
         }
@@ -48,14 +48,15 @@ pub fn begin_capture(app: AppHandle) {
                 let _ = editor.hide();
             }
         }
-        if shelf_window::close(&app) || editor_visible {
+        let island_visible = island::hide(&app);
+        if shelf_window::close(&app) || editor_visible || island_visible {
             std::thread::sleep(Duration::from_millis(250));
         }
 
         let screens = match capture::grab_screens() {
             Ok(screens) => screens,
             Err(error) => {
-                state.selection.end();
+                end_selection(&app);
                 restore_focus(&app);
                 app.dialog()
                     .message(format!(
@@ -225,7 +226,12 @@ pub fn finish(app: &AppHandle) {
     }
     let state = app.state::<AppState>();
     state.screens.lock().expect("screens lock").clear();
-    state.selection.end();
+    end_selection(app);
+}
+
+fn end_selection(app: &AppHandle) {
+    app.state::<AppState>().selection.end();
+    island::apply(app);
 }
 
 /// End the capture without a selection and give the focus back.

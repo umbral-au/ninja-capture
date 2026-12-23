@@ -195,7 +195,7 @@ pub fn commit(
     Ok(())
 }
 
-fn with_rollback(error: String, rollback: Result<(), String>) -> String {
+pub fn with_rollback(error: String, rollback: Result<(), String>) -> String {
     match rollback {
         Ok(()) => error,
         Err(again) => format!("{error}; the previous shortcut could not be restored: {again}"),

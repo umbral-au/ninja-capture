@@ -33,7 +33,7 @@ for the scope of previous checks.
 | Capture a region | `Ctrl+Shift+2` (`⌘⇧2` on macOS), the tray icon, or run `axio-capture` again |
 | Cancel a capture | `Esc` or right-click |
 | Open an image in the editor | `axio-capture --open shot.png`, or drop a file on the editor |
-| Open the shelf | **Open shelf** in the tray menu, or `axio-capture --shelf` |
+| Open the shelf | **Open shelf** in the tray menu, a shortcut you choose, or `axio-capture --shelf` |
 | Settings, updates, captures folder | The tray menu |
 
 The editor opens beside the area you captured. It has arrows, lines,
@@ -107,10 +107,20 @@ settings panel:
   opens and takes focus. The while-open mode makes macOS treat each editor
   session as a regular app launch and park a tile in the Dock's recents.
 
+- **Shelf shortcut** · unreleased: opens and closes the shelf from any app. None
+  until you set one, and it cannot be the capture shortcut.
+- **Show the shelf at the notch** (macOS) · unreleased: a small tab that counts
+  your captures and opens the shelf with a click. Without a notch it sits
+  under the menu bar of the main display. Off by default. Leave it off if
+  macOS already uses your notch.
+
 The last tool, colour and stroke width are remembered automatically. Settings
-live in one JSON file in the platform config directory (on macOS
-`~/Library/Application Support/me.umbra.axio-capture/settings.json`); the
-panel shows the exact path.
+live in the platform config directory (on macOS
+`~/Library/Application Support/me.umbra.axio-capture/`); the panel shows the
+exact path. The shelf's settings are in `toolkit.json`, beside
+`settings.json`, so going back to an older version keeps your other settings.
+If `toolkit.json` cannot be read, Capture renames it, says so and leaves
+everything in it off.
 
 macOS asks for Screen Recording permission the first time. The app checks
 before every capture; when the permission is missing it resets its own stale

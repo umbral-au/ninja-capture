@@ -1,8 +1,8 @@
 import { resolve } from "node:path";
 import { defineConfig } from "vite";
 
-// The editor (index.html), the region-selection overlay and the shelf. Tauri
-// opens each page by path, so all of them must be Rollup inputs.
+// The editor (index.html), the region-selection overlay, the shelf and the
+// island. Tauri opens each page by path, so all of them must be Rollup inputs.
 export default defineConfig({
   // Tauri owns the console output; Vite clearing it hides Rust panics.
   clearScreen: false,
@@ -20,6 +20,7 @@ export default defineConfig({
         editor: resolve(__dirname, "index.html"),
         overlay: resolve(__dirname, "overlay.html"),
         shelf: resolve(__dirname, "shelf.html"),
+        island: resolve(__dirname, "island.html"),
       },
     },
   },

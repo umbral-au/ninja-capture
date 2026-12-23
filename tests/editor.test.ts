@@ -16,8 +16,12 @@ vi.mock("../src/shared/ipc", () => ({
   getSettings: vi.fn(), namingTokens: vi.fn(), pickSaveDir: vi.fn(),
   previewFileName: vi.fn(), setSettings: vi.fn(), startCapture: vi.fn(),
   editorDraft: vi.fn(), closeEditor: vi.fn(), onEditorClose: vi.fn(),
-  updateDraft: vi.fn(), keepCapture: vi.fn(),
+  updateDraft: vi.fn(), keepCapture: vi.fn(), getToolkit: vi.fn(), setToolkit: vi.fn(),
 }));
+const toolkit: ipc.Toolkit = {
+  schema: 1, shelf_shortcut: null, island: false, clipboard: false, clipboard_paused: false,
+  clipboard_skip: ["Passwords"],
+};
 const settings: ipc.Settings = {
   after_capture: "edit", close_on_copy: true, close_on_save: false, save_dir: null,
   file_pattern: "capture-%datetime%", shortcut: "Alt+F9", launch_at_login: false,
@@ -56,6 +60,8 @@ beforeAll(async () => {
   vi.mocked(ipc.fetchBitmap).mockResolvedValue({ width: 128, height: 128, close: vi.fn() } as unknown as ImageBitmap);
   vi.mocked(ipc.getSettings).mockResolvedValue(settings);
   vi.mocked(ipc.setSettings).mockResolvedValue(settings);
+  vi.mocked(ipc.getToolkit).mockResolvedValue(toolkit);
+  vi.mocked(ipc.setToolkit).mockResolvedValue(toolkit);
   vi.mocked(ipc.appInfo).mockResolvedValue({ version: "0.2.0", shortcut: "Alt+F9", save_dir: "/captures", default_save_dir: "/captures", settings_path: "/fixture/settings.json" });
   vi.mocked(ipc.namingTokens).mockResolvedValue([]);
   vi.mocked(ipc.previewFileName).mockResolvedValue("/captures/example.png");
@@ -111,6 +117,55 @@ test("cancelled settings are not persisted; rejected settings stay editable", as
   await vi.waitFor(() => expect(status()).toBe("Settings saved"));
   expect(element("settings").hidden).toBe(true);
   expect(ipc.setSettings).toHaveBeenLastCalledWith(expect.objectContaining({ skip_move_prompt: true, check_updates: true }));
+});
+
+describe("shelf settings", () => {
+  const form = () => element<HTMLFormElement>("settings-form");
+  const input = (name: string) => form().elements.namedItem(name) as HTMLInputElement;
+  const submit = () => form().dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  beforeEach(async () => {
+    vi.mocked(ipc.getToolkit).mockReset().mockResolvedValue(toolkit);
+    vi.mocked(ipc.setToolkit).mockReset().mockResolvedValue(toolkit);
+    click("settings-cancel");
+    click("open-settings");
+    await vi.waitFor(() => expect(element<HTMLFieldSetElement>("toolkit").disabled).toBe(false));
+  });
+
+  test("they are saved apart from the settings older versions read", async () => {
+    expect(input("shelf_shortcut").value).toBe("");
+    expect(input("island").checked).toBe(false);
+    input("shelf_shortcut").value = " Alt+F8 ";
+    input("island").checked = true;
+    submit();
+    await vi.waitFor(() => expect(element("settings").hidden).toBe(true));
+    expect(ipc.setToolkit).toHaveBeenCalledExactlyOnceWith({ ...toolkit, shelf_shortcut: "Alt+F8", island: true });
+    expect(Object.keys(vi.mocked(ipc.setSettings).mock.lastCall![0])).toEqual(Object.keys(settings));
+  });
+
+  test("what changed elsewhere while the panel was open is kept", async () => {
+    vi.mocked(ipc.getToolkit).mockResolvedValue({ ...toolkit, clipboard_paused: true });
+    submit();
+    await vi.waitFor(() => expect(ipc.setToolkit).toHaveBeenCalledWith({ ...toolkit, clipboard_paused: true }));
+  });
+
+  test("a refused shelf shortcut is explained and stays editable", async () => {
+    vi.mocked(ipc.setToolkit).mockRejectedValueOnce('"Alt+F9" already takes a capture');
+    input("shelf_shortcut").value = "Alt+F9";
+    submit();
+    await vi.waitFor(() => expect(element("settings-error").textContent).toContain("already takes a capture"));
+    expect(element("settings").hidden).toBe(false);
+    expect(input("shelf_shortcut").value).toBe("Alt+F9");
+  });
+
+  test("settings that could not be read are not replaced by blanks", async () => {
+    vi.mocked(ipc.getToolkit).mockRejectedValue(new Error("unavailable"));
+    click("settings-cancel");
+    click("open-settings");
+    expect(element<HTMLFieldSetElement>("toolkit").disabled).toBe(true);
+    submit();
+    await vi.waitFor(() => expect(element("settings").hidden).toBe(true));
+    expect(ipc.setToolkit).not.toHaveBeenCalled();
+  });
 });
 
 describe("drawing and exporting", () => {
