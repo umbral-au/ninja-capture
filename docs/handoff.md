@@ -1,9 +1,12 @@
 # Axio Capture handoff
 
-The [v0.2.0 candidate](../CHANGELOG.md#020-unreleased) adds manual Redact,
-export safeguards, draft recovery and display fixes. The [September 5
-release verification](change-set-2026-09-05.md#public-release-verification)
-applies to v0.1.1.
+This source is version 0.2.1. It has the unreleased
+[0.2.0 changes](../CHANGELOG.md#020-unreleased) (manual Redact, export
+safeguards, draft recovery and display fixes) and the unreleased
+[0.2.1 macOS fixes](../CHANGELOG.md#021-unreleased) to moving, updating and
+Screen Recording permission. The [September 5 release
+verification](change-set-2026-09-05.md#public-release-verification) applies
+to v0.1.1.
 
 ## What it is
 
@@ -72,6 +75,8 @@ application identifier, settings location and updater verification key.
    Start the changelog with `## X.Y.Z (unreleased)`. The workflow uses
    the text up to the next version heading as the draft body. Check the
    intended tag locally with `python3 scripts/check-release.py vX.Y.Z`.
+   Only that top entry reaches the draft. If an earlier unreleased version
+   will not be published on its own, fold its notes into the top entry first.
 2. After review and packaging approval, tag the checked commit and push
    only that tag. The [release workflow](../.github/workflows/release.yml)
    prepares a draft with both Mac architectures, Windows, Linux,
@@ -124,7 +129,8 @@ Read `AGENTS.md` for the module map. The shape:
   with `export::save_new` (exclusive create, `-2`, `-3`, ... or the next
   `%n%`), so they never replace a file; Save As still may.
 - **Updater** (`updater.rs`), **permission** (`permission.rs`), **install**
-  (`install.rs`), **hotkey**, **tray**, **cli**: each a small file.
+  (`install.rs`), **discard** (`discard.rs`), **hotkey**, **tray**, **cli**:
+  each a small file.
 
 ## Decisions and why
 
@@ -152,7 +158,33 @@ Read `AGENTS.md` for the module map. The shape:
 - **Permission recovery automated around the one toggle.** `tccutil reset`
   of the app's own entry, the system prompt, the settings pane, a poll for
   the grant, and a self-relaunch, because a running process never picks a
-  new grant up.
+  new grant up. The poll asks a fresh copy of the executable
+  (`--screen-recording-granted`): the running process keeps being told "no".
+  Only its exit code 1 means denied. A copy that fails to start or crashes
+  has not answered, so the app asks without resetting an entry that may hold
+  a valid grant.
+- **An update, a move or a relaunch never discards a capture silently.**
+  Captures and drafts live only in memory, so `discard.rs` checks for one
+  first. With one held, the prompt warns and makes Later the default button.
+  Without one there is no extra prompt. The dialog plugin reports Escape, the
+  close button and an alert that failed to open as the last button, so the
+  last button is Cancel, never the one that discards.
+- **An update downloads first and installs second.** The check for a held
+  capture sits between them, because a capture can arrive during the download
+  and the Windows updater ends the process as it installs. Later drops the
+  download, and the next check offers the update again. A capture that
+  arrives while an update installs or a move copies is asked about before the
+  restart.
+- **Move to Applications swaps, never deletes first.** The copy is made
+  beside the target and renamed into place once complete. A quarantined copy
+  runs from an App Translocation mount of itself and is judged by the bundle
+  it was launched from. If the swap and the rollback both fail, the old copy
+  stays at `/Applications/.Axio Capture.app.previous` and the message says
+  how to recover it. The next accepted move restores it first.
+- **A translocated copy is not offered an in-place update.** The updater
+  replaces the path it runs from, which is then a read-only mount. `ditto`
+  keeps the quarantine flag, so a copy the app moved itself is in this state
+  too. The app points to a reinstall in Finder and leaves the flag alone.
 
 ## What is proven and what is not
 
@@ -182,6 +214,12 @@ stays editable at the same image coordinates.
 Proven on the owner's Apple Silicon Mac: capture, overlay placement,
 permission recovery, editor tools, settings, real close, menu-bar mode,
 signed local build. In CI: all four platform builds and the release feed.
+
+The 0.2.1 dialogs for updating a translocated copy, keeping a capture before
+an update, a move or a relaunch, and a failed rollback have unit tests for
+their decisions and text. None has been seen in a signed build with Gatekeeper
+on, or on Windows or Linux. Check there that Return, Escape and the close
+button all keep the capture.
 
 Not run anywhere: the Windows and Linux installers. Wayland is the least
 certain (portal capture, GlobalShortcuts portal for the hotkey).

@@ -8,8 +8,11 @@ use tauri::AppHandle;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_updater::UpdaterExt;
 
+use crate::discard::{self, Outcome, Prompt, Stage};
+
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(20);
 const RECHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+const DOWNLOAD_PAGE: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases/latest");
 
 /// Background checks: a first one shortly after launch, then every six hours.
 /// Quiet unless an update exists. Debug builds never check on their own.
@@ -39,7 +42,8 @@ pub fn check_now(app: AppHandle) {
 
 fn run(app: &AppHandle, interactive: bool) {
     match tauri::async_runtime::block_on(find(app)) {
-        Ok(Some(update)) => offer(app, update),
+        Ok(Some(update)) if crate::install::can_update_in_place() => offer(app, update),
+        Ok(Some(update)) => explain_reinstall(app, &update),
         Ok(None) => {
             if interactive {
                 app.dialog()
@@ -97,9 +101,15 @@ fn offer(app: &AppHandle, update: tauri_plugin_updater::Update) {
         return;
     }
 
-    let result = tauri::async_runtime::block_on(update.download_and_install(|_, _| {}, || {}));
+    let result = download_then_install(
+        || tauri::async_runtime::block_on(update.download(|_, _| {}, || {})),
+        || discard::held(app),
+        |stage| discard::ask(app, discard_prompt(stage, &update.version)),
+        |bytes| update.install(bytes),
+    );
     match result {
-        Ok(()) => app.restart(),
+        Ok(Outcome::Finished) => app.restart(),
+        Ok(Outcome::Declined | Outcome::Kept) => {}
         Err(error) => {
             eprintln!("axio-capture: update install: {error}");
             app.dialog()
@@ -112,3 +122,193 @@ fn offer(app: &AppHandle, update: tauri_plugin_updater::Update) {
 }
 
 use tauri::Manager as _;
+
+/// Look for a capture only once the download is done, which can take minutes
+/// in which the user takes one.
+fn download_then_install<T, E>(
+    download: impl FnOnce() -> Result<T, E>,
+    held: impl Fn() -> Option<u64>,
+    ask: impl Fn(Stage) -> bool,
+    install: impl FnOnce(T) -> Result<(), E>,
+) -> Result<Outcome, E> {
+    let update = download()?;
+    discard::guard(held, ask, || install(update))
+}
+
+fn discard_prompt(stage: Stage, version: &str) -> Prompt {
+    match stage {
+        Stage::Before => Prompt {
+            title: "Save your capture before updating?",
+            message: format!(
+                "Version {version} is ready to install. Installing it restarts Axio Capture and \
+                 discards your current capture and its annotations, which are kept only in \
+                 memory.\n\n\
+                 Choose Later to copy or save the capture first, then choose Check for updates… \
+                 in the Axio Capture menu. If you have already done that, discard it and update."
+            ),
+            proceed: "Discard and update",
+        },
+        Stage::After => Prompt {
+            title: "Save your capture before restarting?",
+            message: format!(
+                "Version {version} is installed and opens the next time Axio Capture starts. \
+                 Restarting now discards the capture you have just taken.\n\n\
+                 Choose Later to copy or save it first, then quit and open Axio Capture again."
+            ),
+            proceed: "Discard and restart",
+        },
+    }
+}
+
+/// macOS runs this copy from a read-only mount, so installing would fail. The
+/// way out is a reinstall in Finder; clearing the quarantine flag from here
+/// would bypass a Gatekeeper decision that is the user's to make.
+fn explain_reinstall(app: &AppHandle, update: &tauri_plugin_updater::Update) {
+    let open = app
+        .dialog()
+        .message(reinstall_guidance(
+            &update.version,
+            &update.current_version,
+            discard::held(app).is_some(),
+        ))
+        .title("Update available")
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "Open download page".into(),
+            "Later".into(),
+        ))
+        .blocking_show();
+    if open {
+        let _ = std::process::Command::new("open")
+            .arg(DOWNLOAD_PAGE)
+            .spawn();
+    }
+}
+
+fn reinstall_guidance(version: &str, current: &str, holds_capture: bool) -> String {
+    let draft = if holds_capture {
+        discard::SAVE_FIRST
+    } else {
+        ""
+    };
+    format!(
+        "Version {version} is available; you have {current}.\n\n\
+         This copy cannot update itself. macOS is running it from a temporary read-only \
+         location, as it does with a downloaded app that was not moved in Finder.{draft}\n\n\
+         To update, download the new disk image and quit Axio Capture. Open the image in \
+         Finder and drag Axio Capture to the Applications folder, replacing the copy there."
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+    use crate::state::{AppState, Capture};
+
+    fn take_capture(state: &AppState) {
+        *state.capture.lock().unwrap() = Some(Capture::new(vec![1]));
+    }
+
+    #[test]
+    fn a_capture_taken_during_the_download_is_kept_and_nothing_is_installed() {
+        let state = AppState::default();
+        let asked = Cell::new(0);
+        let outcome = download_then_install(
+            || -> Result<_, String> {
+                take_capture(&state);
+                Ok("update")
+            },
+            || state.held_capture(),
+            |stage| {
+                assert_eq!(stage, Stage::Before);
+                asked.set(asked.get() + 1);
+                false
+            },
+            |_| panic!("the user chose Later"),
+        );
+        assert_eq!(outcome, Ok(Outcome::Declined));
+        assert_eq!(asked.get(), 1);
+        assert!(state.held_capture().is_some());
+    }
+
+    #[test]
+    fn an_update_without_a_capture_installs_without_another_prompt() {
+        let state = AppState::default();
+        let installed = Cell::new(None);
+        let outcome = download_then_install(
+            || -> Result<_, String> { Ok("update") },
+            || state.held_capture(),
+            |_| panic!("nothing to lose"),
+            |update| {
+                installed.set(Some(update));
+                Ok(())
+            },
+        );
+        assert_eq!(outcome, Ok(Outcome::Finished));
+        assert_eq!(installed.get(), Some("update"));
+    }
+
+    #[test]
+    fn a_failed_download_neither_asks_nor_installs() {
+        let state = AppState::default();
+        take_capture(&state);
+        let outcome = download_then_install(
+            || Err::<(), _>("bad signature"),
+            || state.held_capture(),
+            |_| panic!("there is nothing to install"),
+            |()| panic!("there is nothing to install"),
+        );
+        assert_eq!(outcome, Err("bad signature"));
+    }
+
+    /// Installing can wait on an administrator password, and does not end the
+    /// process on macOS or Linux.
+    #[test]
+    fn a_capture_taken_while_installing_holds_off_the_restart() {
+        let state = AppState::default();
+        let outcome = download_then_install(
+            || -> Result<_, String> { Ok(()) },
+            || state.held_capture(),
+            |stage| {
+                assert_eq!(stage, Stage::After);
+                false
+            },
+            |()| {
+                take_capture(&state);
+                Ok(())
+            },
+        );
+        assert_eq!(outcome, Ok(Outcome::Kept));
+    }
+
+    #[test]
+    fn the_warning_says_what_is_lost_and_how_to_keep_it() {
+        for stage in [Stage::Before, Stage::After] {
+            let prompt = discard_prompt(stage, "0.3.0");
+            for part in ["Version 0.3.0", "discards", "Choose Later to copy or save"] {
+                assert!(prompt.message.contains(part), "{part}: {}", prompt.message);
+            }
+        }
+    }
+
+    #[test]
+    fn reinstall_advice_says_to_save_an_open_capture_before_quitting() {
+        assert!(!reinstall_guidance("0.3.0", "0.2.1", false).contains("only in memory"));
+        let message = reinstall_guidance("0.3.0", "0.2.1", true);
+        let save = message.find("First copy or save the capture").unwrap();
+        assert!(
+            save < message.find("quit Axio Capture").unwrap(),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_copy_that_cannot_update_is_pointed_to_finder() {
+        let message = reinstall_guidance("0.3.0", "0.2.1", false);
+        assert!(message.starts_with("Version 0.3.0 is available; you have 0.2.1."));
+        for part in ["quit Axio Capture", "in Finder", "Applications"] {
+            assert!(message.contains(part), "{part}: {message}");
+        }
+    }
+}

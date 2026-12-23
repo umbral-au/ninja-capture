@@ -84,6 +84,12 @@ impl AppState {
         }
     }
 
+    /// The current capture, whose pixels and annotations exist only in memory.
+    pub fn held_capture(&self) -> Option<u64> {
+        let capture = self.capture.lock().expect("capture lock");
+        capture.as_ref().map(|capture| capture.id)
+    }
+
     pub fn settings(&self) -> Settings {
         self.settings.lock().expect("settings lock").clone()
     }
