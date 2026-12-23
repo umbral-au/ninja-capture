@@ -115,6 +115,13 @@ for updates…** in the tray menu does it on demand, and the automatic check can
 be turned off in settings. Every update artifact is signature-checked against
 the public key in `src-tauri/tauri.conf.json` before it is installed.
 
+Updating restarts the app, which discards the current capture. After the
+download, Capture checks whether it is holding one and, if so, warns you
+before installing. **Later** is the default and installs nothing: copy or save
+the capture, then choose **Check for updates…** again. A capture stays current
+after you copy or save it, so expect the warning again and choose **Discard
+and update** then. Moving the app to `/Applications` gives the same warning.
+
 On macOS the updater replaces whichever copy is running, so keep one: an app
 launched from a disk image, Downloads, or a build folder offers to move
 itself into `/Applications`, replacing the copy there. The old copy is put
@@ -123,8 +130,9 @@ recover it.
 
 macOS can run a downloaded app from a temporary read-only location until you
 move it in Finder, and the app's own move does not change that. Such a copy
-cannot update itself. When a new version exists, Capture asks you to download
-it, quit, and drag it to Applications in Finder.
+cannot update itself. When a new version exists, Capture asks you to save any
+open capture, download the new version, quit, and drag it to Applications in
+Finder.
 
 ### Releasing
 

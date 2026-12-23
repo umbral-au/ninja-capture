@@ -129,7 +129,8 @@ Read `AGENTS.md` for the module map. The shape:
   with `export::save_new` (exclusive create, `-2`, `-3`, ... or the next
   `%n%`), so they never replace a file; Save As still may.
 - **Updater** (`updater.rs`), **permission** (`permission.rs`), **install**
-  (`install.rs`), **hotkey**, **tray**, **cli**: each a small file.
+  (`install.rs`), **discard** (`discard.rs`), **hotkey**, **tray**, **cli**:
+  each a small file.
 
 ## Decisions and why
 
@@ -162,9 +163,18 @@ Read `AGENTS.md` for the module map. The shape:
   Only its exit code 1 means denied. A copy that fails to start or crashes
   has not answered, so the app asks without resetting an entry that may hold
   a valid grant.
-- **A relaunch for the grant never discards a capture silently.** Captures
-  and drafts live only in memory. With one held, the prompt warns and makes
-  Later the default button. Later lets the next capture ask again.
+- **An update, a move or a relaunch never discards a capture silently.**
+  Captures and drafts live only in memory, so `discard.rs` checks for one
+  first. With one held, the prompt warns and makes Later the default button.
+  Without one there is no extra prompt. The dialog plugin reports Escape, the
+  close button and an alert that failed to open as the last button, so the
+  last button is Cancel, never the one that discards.
+- **An update downloads first and installs second.** The check for a held
+  capture sits between them, because a capture can arrive during the download
+  and the Windows updater ends the process as it installs. Later drops the
+  download, and the next check offers the update again. A capture that
+  arrives while an update installs or a move copies is asked about before the
+  restart.
 - **Move to Applications swaps, never deletes first.** The copy is made
   beside the target and renamed into place once complete. A quarantined copy
   runs from an App Translocation mount of itself and is judged by the bundle
@@ -205,9 +215,11 @@ Proven on the owner's Apple Silicon Mac: capture, overlay placement,
 permission recovery, editor tools, settings, real close, menu-bar mode,
 signed local build. In CI: all four platform builds and the release feed.
 
-The 0.2.1 dialogs for updating a translocated copy, deferring the relaunch
-and a failed rollback have unit tests for their decisions and text. None has
-been seen in a signed build with Gatekeeper on.
+The 0.2.1 dialogs for updating a translocated copy, keeping a capture before
+an update, a move or a relaunch, and a failed rollback have unit tests for
+their decisions and text. None has been seen in a signed build with Gatekeeper
+on, or on Windows or Linux. Check there that Return, Escape and the close
+button all keep the capture.
 
 Not run anywhere: the Windows and Linux installers. Wayland is the least
 certain (portal capture, GlobalShortcuts portal for the hotkey).

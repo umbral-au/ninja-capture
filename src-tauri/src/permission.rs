@@ -15,10 +15,8 @@ mod mac {
     use std::sync::atomic::AtomicBool;
     use std::time::Duration;
 
-    use tauri::{AppHandle, Manager};
-    use tauri_plugin_dialog::{
-        DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult,
-    };
+    use tauri::AppHandle;
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
     #[link(name = "CoreGraphics", kind = "framework")]
     unsafe extern "C" {
@@ -27,7 +25,7 @@ mod mac {
     }
 
     use super::grant::{self, Probe, Prompt, Step};
-    use crate::state::AppState;
+    use crate::discard;
 
     const WATCH_SECONDS: u32 = 5 * 60;
 
@@ -74,8 +72,7 @@ mod mac {
     }
 
     fn holds_capture(app: &AppHandle) -> bool {
-        let state = app.state::<AppState>();
-        state.capture.lock().expect("capture lock").is_some()
+        discard::held(app).is_some()
     }
 
     pub fn ensure(app: &AppHandle) -> Result<(), ()> {
@@ -133,25 +130,22 @@ mod mac {
     }
 
     fn ask(app: &AppHandle, prompt: &Prompt) -> bool {
-        let dialog = app
-            .dialog()
-            .message(prompt.message)
-            .title("Permission granted");
-        if !prompt.can_wait {
-            dialog.blocking_show();
-            return true;
+        let title = "Permission granted";
+        if prompt.can_wait {
+            return discard::ask(
+                app,
+                discard::Prompt {
+                    title,
+                    message: prompt.message.into(),
+                    proceed: "Relaunch now",
+                },
+            );
         }
-        // The first button is the default, and this can appear while the user
-        // is typing in the editor: Return must not discard the capture.
-        let relaunch = "Relaunch now";
-        dialog
-            .kind(MessageDialogKind::Warning)
-            .buttons(MessageDialogButtons::OkCancelCustom(
-                "Later".into(),
-                relaunch.into(),
-            ))
-            .blocking_show_with_result()
-            == MessageDialogResult::Custom(relaunch.into())
+        app.dialog()
+            .message(prompt.message)
+            .title(title)
+            .blocking_show();
+        true
     }
 
     /// Answer the probe and exit before any window, tray or instance lock.
@@ -226,8 +220,7 @@ mod grant {
             )
         };
         let draft = if holds_capture {
-            "\n\nFirst copy or save the capture you have open. It is kept only in memory, so \
-             quitting or relaunching discards it."
+            crate::discard::SAVE_FIRST
         } else {
             ""
         };

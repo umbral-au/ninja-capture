@@ -12,6 +12,8 @@ pub fn offer_move_to_applications(app: &tauri::AppHandle) {
     use tauri::Manager;
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
+    use crate::discard::{self, Outcome};
+
     if cfg!(debug_assertions) {
         return;
     }
@@ -74,10 +76,18 @@ pub fn offer_move_to_applications(app: &tauri::AppHandle) {
         return;
     }
 
-    let copied = bundle::replace(&source, &target, ditto);
-    if let Err(message) = copied {
-        fail(app, &message);
-        return;
+    let moved = discard::guard(
+        || discard::held(app),
+        |stage| discard::ask(app, bundle::discard_prompt(stage)),
+        || bundle::replace(&source, &target, ditto),
+    );
+    match moved {
+        Ok(Outcome::Finished) => {}
+        Ok(Outcome::Declined | Outcome::Kept) => return,
+        Err(message) => {
+            fail(app, &message);
+            return;
+        }
     }
     // Launch the moved copy after this one has exited, or the single-instance
     // guard would hand the launch straight back to us.
@@ -145,6 +155,32 @@ pub fn can_update_in_place() -> bool {
 #[cfg(any(target_os = "macos", test))]
 mod bundle {
     use std::path::{Path, PathBuf};
+
+    use crate::discard::{Prompt, Stage};
+
+    pub fn discard_prompt(stage: Stage) -> Prompt {
+        match stage {
+            Stage::Before => Prompt {
+                title: "Save your capture before moving?",
+                message: "Moving relaunches Axio Capture and discards your current capture and \
+                          its annotations, which are kept only in memory.\n\n\
+                          Choose Later to copy or save the capture first. Axio Capture offers \
+                          the move again the next time you open it. If you have already saved \
+                          it, discard it and move."
+                    .into(),
+                proceed: "Discard and move",
+            },
+            Stage::After => Prompt {
+                title: "Save your capture before relaunching?",
+                message: "Axio Capture is now in the Applications folder. Relaunching from there \
+                          discards the capture you have just taken.\n\n\
+                          Choose Later to copy or save it first, then quit and open Axio Capture \
+                          from Applications."
+                    .into(),
+                proceed: "Discard and relaunch",
+            },
+        }
+    }
 
     /// The bundle a translocated app was launched from. macOS runs a
     /// quarantined app from a read-only mount of it under `AppTranslocation`;
@@ -316,6 +352,11 @@ mod bundle {
                 bundle
             }
 
+            /// Joined one part at a time, so its text matches on Windows too.
+            fn in_applications(&self, name: &str) -> PathBuf {
+                self.0.join("Applications").join(name)
+            }
+
             fn applications(&self) -> Vec<String> {
                 let mut names: Vec<String> = std::fs::read_dir(self.0.join("Applications"))
                     .unwrap()
@@ -370,7 +411,7 @@ mod bundle {
             let source = scratch.bundle("Downloads", "new");
             let target = scratch.bundle("Applications", "old");
 
-            let missing = scratch.0.join("Downloads/Gone.app");
+            let missing = scratch.0.join("Downloads").join("Gone.app");
             assert!(replace(&missing, &target, crate::install::ditto).is_err());
             assert_eq!(version(&target), "old");
             assert_eq!(scratch.applications(), ["Axio Capture.app"]);
@@ -386,7 +427,7 @@ mod bundle {
         fn a_move_keeps_the_quarantine_flag() {
             let scratch = Scratch::new();
             let source = scratch.bundle("Downloads", "new");
-            let target = scratch.0.join("Applications/Axio Capture.app");
+            let target = scratch.in_applications("Axio Capture.app");
             let flag = |arguments: &[&str], bundle: &Path| {
                 std::process::Command::new("/usr/bin/xattr")
                     .args(arguments)
@@ -407,7 +448,7 @@ mod bundle {
         fn a_move_into_an_empty_folder_installs_the_copy() {
             let scratch = Scratch::new();
             let source = scratch.bundle("Downloads", "new");
-            let target = scratch.0.join("Applications/Axio Capture.app");
+            let target = scratch.in_applications("Axio Capture.app");
 
             replace(&source, &target, copy_tree).unwrap();
 
@@ -444,7 +485,7 @@ mod bundle {
         fn a_source_that_vanishes_with_the_installed_copy_does_not_take_it_along() {
             let scratch = Scratch::new();
             let target = scratch.bundle("Applications", "old");
-            let mirror = scratch.0.join("Translocated/Axio Capture.app");
+            let mirror = scratch.0.join("Translocated").join("Axio Capture.app");
 
             let result = replace(&mirror, &target, |_, to| {
                 // The mirror has content only while the installed copy exists.
@@ -465,8 +506,8 @@ mod bundle {
             let scratch = Scratch::new();
             let source = scratch.bundle("Downloads", "new");
             let target = scratch.bundle("Applications", "old");
-            std::fs::create_dir_all(scratch.0.join("Applications/.Axio Capture.app.incoming/x"))
-                .unwrap();
+            let incoming = scratch.in_applications(".Axio Capture.app.incoming");
+            std::fs::create_dir_all(incoming.join("x")).unwrap();
 
             replace(&source, &target, copy_tree).unwrap();
 
@@ -494,7 +535,7 @@ mod bundle {
             let scratch = Scratch::new();
             let source = scratch.bundle("Downloads", "new");
             let target = scratch.bundle("Applications", "old");
-            let previous = scratch.0.join("Applications/.Axio Capture.app.previous");
+            let previous = scratch.in_applications(".Axio Capture.app.previous");
 
             let message = replace_using(&source, &target, copy_tree, |from, to| {
                 if to == target {
@@ -521,7 +562,7 @@ mod bundle {
         fn a_copy_an_earlier_move_set_aside_is_reported_when_it_cannot_be_restored() {
             let scratch = Scratch::new();
             let source = scratch.bundle("Downloads", "new");
-            let previous = scratch.0.join("Applications/.Axio Capture.app.previous");
+            let previous = scratch.in_applications(".Axio Capture.app.previous");
             let target = scratch.bundle("Applications", "old");
             std::fs::rename(&target, &previous).unwrap();
 
@@ -545,11 +586,8 @@ mod bundle {
             let scratch = Scratch::new();
             let source = scratch.bundle("Downloads", "new");
             let target = scratch.bundle("Applications", "old");
-            std::fs::rename(
-                &target,
-                scratch.0.join("Applications/.Axio Capture.app.previous"),
-            )
-            .unwrap();
+            let previous = scratch.in_applications(".Axio Capture.app.previous");
+            std::fs::rename(&target, &previous).unwrap();
 
             let result = replace(&source, &target, |_, _| Err("no space".into()));
 
@@ -565,6 +603,28 @@ mod bundle {
 
             assert!(replace(&target, &target, copy_tree).is_err());
             assert_eq!(version(&target), "old");
+        }
+
+        #[test]
+        fn keeping_an_open_capture_leaves_the_installed_copy_alone() {
+            use crate::discard::{Outcome, guard};
+            let scratch = Scratch::new();
+            let source = scratch.bundle("Downloads", "new");
+            let target = scratch.bundle("Applications", "old");
+
+            let outcome = guard(
+                || Some(1),
+                |stage| {
+                    let prompt = discard_prompt(stage);
+                    assert!(prompt.message.contains("Choose Later to copy or save"));
+                    false
+                },
+                || replace(&source, &target, copy_tree),
+            );
+
+            assert_eq!(outcome, Ok(Outcome::Declined));
+            assert_eq!(version(&target), "old");
+            assert_eq!(scratch.applications(), ["Axio Capture.app"]);
         }
 
         #[test]

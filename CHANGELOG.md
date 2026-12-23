@@ -7,9 +7,14 @@
   copy that macOS runs from a quarantine location is recognised as
   installed and is not offered the move. If the previous copy cannot be put
   back, the message says where it is and how to recover it.
+- Updates no longer discard an open capture silently. Capture downloads the
+  update first. If you have a capture open by then, it warns you before
+  installing. Later is the default and installs nothing.
+- macOS: Move to Applications gives the same warning before it moves.
 - macOS: a copy that macOS runs from a quarantine location cannot update
   itself. Capture now says so and explains how to reinstall in Finder. It
-  no longer offers an update that would fail.
+  no longer offers an update that would fail. If you have a capture open,
+  it reminds you to copy or save it before you quit.
 - macOS: after you turn on Screen Recording, Capture now notices and
   relaunches. Earlier versions kept waiting, and the next capture could
   reset the permission you had just given. The prompt also says how to

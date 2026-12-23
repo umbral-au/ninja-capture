@@ -8,6 +8,7 @@
 mod capture;
 mod cli;
 mod commands;
+mod discard;
 mod export;
 mod handoff;
 mod hotkey;
