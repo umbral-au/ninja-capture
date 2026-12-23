@@ -167,12 +167,12 @@ mod bundle {
     pub fn discard_prompt(stage: Stage, installed: &Installed) -> Prompt {
         match stage {
             Stage::Before => Prompt {
-                title: "Save your capture before moving?",
-                message: "Moving relaunches Axio Capture and discards your current capture and \
-                          its annotations, which are kept only in memory.\n\n\
-                          Choose Later to copy or save the capture first. Axio Capture offers \
-                          the move again the next time you open it. If you have already saved \
-                          it, discard it and move."
+                title: "Save your captures before moving?",
+                message: "Moving relaunches Axio Capture and discards the captures on your \
+                          shelf and their annotations. They are kept only in memory, and at \
+                          least one is pinned or has not been copied or saved.\n\n\
+                          Choose Later to copy or save what you need first. Axio Capture offers \
+                          the move again the next time you open it."
                     .into(),
                 proceed: "Discard and move",
             },
@@ -607,13 +607,13 @@ mod bundle {
         fn keeping_an_open_capture_leaves_the_installed_copy_alone() {
             use crate::discard::Outcome;
             use crate::ending::{Task, install};
-            use crate::state::{AppState, Capture};
+            use crate::state::AppState;
             let scratch = Scratch::new();
             let source = scratch.bundle("Downloads", "new");
             let target = scratch.bundle("Applications", "old");
             let installed = Installed::Move { to: target.clone() };
             let state = AppState::default();
-            *state.capture.lock().unwrap() = Some(Capture::new(vec![1]));
+            state.take_capture();
 
             let outcome = install(
                 &state,

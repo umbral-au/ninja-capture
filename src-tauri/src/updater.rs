@@ -10,6 +10,7 @@ use tauri_plugin_updater::UpdaterExt;
 
 use crate::discard::{self, Outcome, Prompt, Stage};
 use crate::ending::{self, Blocker, Installed, Task};
+use crate::shelf::AT_RISK;
 use crate::state::AppState;
 
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(20);
@@ -153,13 +154,13 @@ fn installed(version: &str) -> Installed {
 fn discard_prompt(stage: Stage, version: &str) -> Prompt {
     match stage {
         Stage::Before => Prompt {
-            title: "Save your capture before updating?",
+            title: "Save your captures before updating?",
             message: format!(
                 "Version {version} is ready to install. Installing it restarts Axio Capture and \
-                 discards your current capture and its annotations, which are kept only in \
-                 memory.\n\n\
-                 Choose Later to copy or save the capture first, then choose Check for updates… \
-                 in the Axio Capture menu. If you have already done that, discard it and update."
+                 discards the captures on your shelf and their annotations. They are kept only in \
+                 memory, and {AT_RISK}\n\n\
+                 Choose Later to copy or save what you need first, then choose Check for updates… \
+                 in the Axio Capture menu."
             ),
             proceed: "Discard and update",
         },
@@ -211,10 +212,9 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
-    use crate::state::Capture;
 
     fn take_capture(state: &AppState) {
-        *state.capture.lock().unwrap() = Some(Capture::new(vec![1]));
+        state.take_capture();
     }
 
     /// `offer` once the user accepted, with the network and the bundle faked.

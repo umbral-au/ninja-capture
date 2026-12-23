@@ -2,18 +2,20 @@
 //! (the single-instance plugin forwards those to the running process).
 //!
 //! `--capture` starts a region capture, `--open <image>` opens a file in the
-//! editor. Nothing else is recognised here; `permission` answers its own
-//! private probe argument before the app starts.
+//! editor and `--shelf` opens the shelf. Nothing here reads the shelf, because
+//! any program could ask. Nothing else is recognised here; `permission` answers
+//! its own private probe argument before the app starts.
 
 use std::path::{Path, PathBuf};
 
 use tauri::AppHandle;
 
-use crate::overlay;
+use crate::{overlay, shelf_window};
 
 #[derive(Debug, PartialEq)]
 enum Request {
     Capture,
+    Shelf,
     Open(PathBuf),
 }
 
@@ -23,6 +25,7 @@ fn requests(args: impl Iterator<Item = String>, cwd: Option<&Path>) -> Vec<Reque
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--capture" => requests.push(Request::Capture),
+            "--shelf" => requests.push(Request::Shelf),
             "--open" => {
                 if let Some(path) = args.next() {
                     let path = PathBuf::from(path);
@@ -49,6 +52,7 @@ pub fn handle(
     for request in &requests {
         match request {
             Request::Capture => overlay::begin_capture(app.clone()),
+            Request::Shelf => shelf_window::show(app),
             Request::Open(path) => overlay::open_file(app, path),
         }
     }
@@ -89,6 +93,7 @@ mod tests {
             asked("--open /shot.png"),
             [Request::Open("/shot.png".into())]
         );
+        assert_eq!(asked("--shelf"), [Request::Shelf]);
         assert_eq!(asked("--open"), []);
         assert_eq!(asked("--unknown"), []);
     }

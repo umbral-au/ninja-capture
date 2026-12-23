@@ -255,8 +255,9 @@ mod grant {
         if holds_capture {
             Prompt {
                 message: "Screen Recording is on. Axio Capture has to relaunch to apply it, and \
-                          that will discard the capture you have open and its annotations.\n\n\
-                          Choose Later to copy or save it first. Your next capture will ask again.",
+                          that will discard the captures on your shelf and their annotations.\n\n\
+                          Choose Later to copy or save what you need first. Your next capture will \
+                          ask again.",
                 can_wait: true,
             }
         } else {
@@ -335,10 +336,9 @@ mod grant {
         use super::*;
         use crate::discard::Outcome;
         use crate::ending::{Installed, install};
-        use crate::state::Capture;
 
         fn open_image(state: &AppState) {
-            *state.capture.lock().unwrap() = Some(Capture::new(vec![1]));
+            state.take_capture();
         }
 
         #[test]

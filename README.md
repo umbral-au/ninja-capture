@@ -31,8 +31,10 @@ for the scope of previous checks.
 | Action | How |
 | --- | --- |
 | Capture a region | `Ctrl+Shift+2` (`⌘⇧2` on macOS), the tray icon, or run `axio-capture` again |
+| Capture without a pointer · unreleased | Press an arrow key to place a frame. Arrows move it, `Shift` resizes, `Alt` goes one pixel at a time, `Tab` changes display, `Return` captures |
 | Cancel a capture | `Esc` or right-click |
 | Open an image in the editor | `axio-capture --open shot.png`, or drop a file on the editor |
+| Open the shelf | **Open shelf** in the tray menu, a shortcut you choose, or `axio-capture --shelf` |
 | Settings, updates, captures folder | The tray menu |
 
 Capture has no window of its own. The first time you start it, the editor
@@ -44,11 +46,16 @@ says so and offers Settings. macOS lets several apps share a shortcut.
 system's keyboard settings, add a shortcut that runs `axio-capture --capture`.
 For the AppImage, use its full path followed by `--capture`.
 
-The editor has arrows, lines, rectangles, ellipses, freehand pen, highlighter,
-text, numbered steps and Blur (pixelation). Keys `A L R E P H T N B` pick
+The editor opens beside the area you captured. It has arrows, lines,
+rectangles, ellipses, freehand pen, highlighter, text, numbered steps and Blur
+(pixelation). The less common tools are under **More**. Keys `A L R E P H T N B` pick
 these tools in order. Hold `Shift` to constrain a shape. `Ctrl/⌘+Z` undoes,
 `Ctrl/⌘+C` copies the image and `Ctrl/⌘+S` saves a PNG to the save folder.
 `Ctrl/⌘+Shift+S` picks a location.
+
+To mark without a pointer, choose a tool and press `Return` on the picture.
+The arrow keys move the mark, `Shift` with them resizes it and `Alt` moves one
+pixel at a time. `Return` places it and `Esc` cancels it.
 
 **Redact (D) · unreleased.** Set **After a capture** to **Open the editor**
 before capturing sensitive content. The other modes can copy or save the
@@ -58,15 +65,30 @@ wait for you to finish drawing and issue a fresh command. `Esc` cancels
 the current mark.
 
 Redact replaces the covered pixels in the exported image. Blur samples the
-image to create a mosaic.
+image to create a mosaic. Before a picture leaves, Capture checks that every
+cover is solid in it, and otherwise refuses and keeps your marks. A copy or
+file made before you added a cover still shows what was there, and the editor
+says so.
 
-**Resume a draft · unreleased.** Choose **Open editor** in the tray to
-continue editing after closing the window, including after Copy or Save
-closes it automatically. Capture keeps the original image, annotations
-and undo history in memory. Undo can reveal the original pixels in the
-editor. Only the flattened image goes to the clipboard or exported file.
-Taking another capture, opening another image or quitting clears the
-previous draft. Cancelling a selection keeps it.
+**Shelf · unreleased.** Every capture goes on the shelf with its marks and
+undo history, so you can take several and finish them later. **Keep** or
+closing the editor leaves it there. On the shelf, the arrow keys move between
+captures, `Ctrl/⌘+C` copies, `S` saves, `E` opens the editor, `P` pins and
+`Delete` removes. **Open editor** in the tray returns to the latest one.
+
+- It holds 12 captures or 256 MB, whichever comes first.
+- A capture you have copied, saved or closed without marking or keeping leaves
+  after 8 hours, or sooner when a new one needs the room.
+- A capture you marked or kept, and have not copied or saved, never makes way
+  for another, also after you open and close it again. When there is no room,
+  Capture says so before it freezes the screen.
+- A pinned capture stays until you remove it or quit.
+- It is only in memory. Quitting, a crash or a restart empties it, and the
+  originals are never written to disk. Undo can reveal the original pixels in
+  the editor, but the shelf shows and hands out only finished pictures.
+- On Linux the clipboard can lose a copied picture when Capture ends. **Quit**
+  and an update therefore also warn about your last copy, unless you saved the
+  same picture or have copied something else since.
 
 ## Settings
 
@@ -98,10 +120,23 @@ settings panel:
   opens and takes focus. The while-open mode makes macOS treat each editor
   session as a regular app launch and park a tile in the Dock's recents.
 
+- **Shelf shortcut** · unreleased: opens and closes the shelf from any app. None
+  until you set one, and it cannot be the capture shortcut.
+- **Show the shelf at the notch** (macOS) · unreleased: a small tab that counts
+  your captures and opens the shelf with a click. Without a notch it sits
+  under the menu bar of the main display. Off by default. Leave it off if
+  macOS already uses your notch.
+
+- **Keep a clipboard history on the shelf** (macOS) · unreleased: see
+  [Clipboard history](#clipboard-history). Off by default.
+
 The last tool, colour and stroke width are remembered automatically. Settings
-live in one JSON file in the platform config directory (on macOS
-`~/Library/Application Support/me.umbra.axio-capture/settings.json`); the
-panel shows the exact path.
+live in the platform config directory (on macOS
+`~/Library/Application Support/me.umbra.axio-capture/`); the panel shows the
+exact path. The shelf's settings are in `toolkit.json`, beside
+`settings.json`, so going back to an older version keeps your other settings.
+If `toolkit.json` cannot be read, Capture renames it, says so and leaves
+everything in it off.
 
 macOS asks for Screen Recording permission the first time. The app checks
 before every capture; when the permission is missing it resets its own stale
@@ -109,14 +144,52 @@ entry, triggers the system prompt, opens the Screen Recording pane, and once
 you flip the toggle it relaunches itself to apply the grant. The one thing
 macOS reserves for you is that toggle.
 
-Copy or save an open capture before you flip it, because relaunching or
-quitting discards it. Capture's own relaunch warns first and offers
-**Later**; start a capture to be asked again. Quit & Reopen from macOS and
-**Quit** in the tray menu do not warn. If macOS offers Quit & Reopen, that
+Copy or save your captures before you flip it, because relaunching or
+quitting empties the shelf. Capture's own relaunch and **Quit** warn first;
+after **Later**, start a capture to be asked again. Other ways to quit do not
+warn: Quit in the Dock menu, `Q` in the app switcher, Quit & Reopen from macOS
+and logging out. If macOS offers Quit & Reopen, that
 applies the grant too. If nothing relaunches Capture, quit it from its menu
 bar icon and open it again.
 
 If the app cannot check the permission, it asks without resetting the entry.
+
+## Clipboard history
+
+Unreleased, macOS only and off until you turn it on in Settings. Until then
+Capture never looks at the clipboard. It appears as a second tab on the shelf.
+
+- It starts with the next thing you copy and keeps text only: 50 pieces for up
+  to 8 hours, and up to 20 pins that stay until you remove them or quit.
+- It is only in memory. It is never written to disk, logged or sent anywhere.
+- It does not read what an app marks private, what comes from another device,
+  or what you copy while an app on your list is in front. The list starts with
+  common password managers; **Never keep from** on any item adds its app. An app
+  can be listed by name or by bundle identifier, such as `com.apple.Passwords`.
+- It drops text over 20,000 characters and text that looks like a password,
+  key, sign-in code or card number. It counts what it dropped and says why the
+  last one was, without keeping any of it.
+- **Pause** lasts until you resume, also after a restart. What you copy in the
+  meantime never appears. Turning the history off deletes everything in it,
+  pins included. If Capture cannot save a pause, turning it off or an app you
+  add to the list, that still applies at once, and Capture says that it lasts
+  only until it restarts.
+- It copies back. It never pastes into another app.
+
+It cannot catch everything. A passphrase made of ordinary words looks like any
+other text. Pause it before you copy a secret that your password manager does
+not handle.
+
+macOS does not say which app copied something. Capture looks twice a second and
+goes by the apps it saw in front since the time before. If you switched apps in
+between, the item names both, and Capture skips it if either is on your list.
+**Never keep from** then adds both. If macOS names no app, the copy is kept only
+when your list is empty. Capture can still miss an app that was in front for
+less than half a second, or one that copies without coming to the front, such as
+a menu bar window or a browser extension.
+
+macOS may ask whether Capture may read the clipboard. If you refuse, the shelf
+says so and keeps nothing.
 
 ## Updates
 
@@ -126,12 +199,11 @@ for updates…** in the tray menu does it on demand, and the automatic check can
 be turned off in settings. Every update artifact is signature-checked against
 the public key in `src-tauri/tauri.conf.json` before it is installed.
 
-Updating restarts the app, which discards the current capture. After the
-download, Capture checks whether it is holding one and, if so, warns you
-before installing. **Later** is the default and installs nothing: copy or save
-the capture, then choose **Check for updates…** again. A capture stays current
-after you copy or save it, so expect the warning again and choose **Discard
-and update** then. Moving the app to `/Applications` gives the same warning.
+Updating restarts the app, which empties the shelf. After the download,
+Capture checks for captures you have not copied or saved, or that you pinned,
+and warns you before installing. **Later** is the default and installs
+nothing: copy or save them, then choose **Check for updates…** again. Moving
+the app to `/Applications` gives the same warning.
 
 An update or a move waits for a region selection in progress and then asks
 about the new capture. The shortcut does nothing while the new version is
@@ -177,12 +249,13 @@ ever update again, so keep it somewhere durable.
 A local release build must be able to sign the updater artifacts too, and
 on macOS it should also code-sign the bundle with a real identity, because
 macOS ties the Screen Recording grant to the signature and an ad-hoc
-signature changes with every build:
+signature changes with every build. `UPDATER_KEY` is the path of the key
+file and `UPDATER_KEY_PASSWORD` its password, if it has one:
 
 ```bash
 APPLE_SIGNING_IDENTITY="Apple Development: Your Name (TEAMID)" \
-  TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/axio-capture.key)" \
-  TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" pnpm app:build
+  TAURI_SIGNING_PRIVATE_KEY="$(cat "$UPDATER_KEY")" \
+  TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$UPDATER_KEY_PASSWORD" pnpm app:build
 ```
 
 `security find-identity -v -p codesigning` lists the identities available.

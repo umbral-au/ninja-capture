@@ -8,7 +8,9 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindo
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 use crate::capture;
-use crate::state::{AppState, Capture, FocusTarget, ScreenGeometry};
+use crate::placement::{EDITOR_MAX, EDITOR_MIN, Frame};
+use crate::state::{AppState, FocusTarget, ScreenGeometry};
+use crate::{island, shelf, shelf_window};
 
 pub const EDITOR_LABEL: &str = "editor";
 const OVERLAY_PREFIX: &str = "overlay-";
@@ -25,15 +27,19 @@ pub fn begin_capture(app: AppHandle) {
         let state = app.state::<AppState>();
 
         if crate::permission::ensure_screen_capture(&app).is_err() {
-            state.selection.end();
+            end_selection(&app);
             return;
         }
 
-        // The editor must not appear in its own screenshot.
-        let editor_visible = app
-            .get_webview_window(EDITOR_LABEL)
-            .and_then(|w| w.is_visible().ok())
-            .unwrap_or(false);
+        // Say so before the screen freezes, while nothing is lost yet.
+        if !state.shelf().has_room(shelf::now()) {
+            end_selection(&app);
+            explain_full(&app);
+            return;
+        }
+
+        // Capture's own windows must not appear in its screenshots.
+        let editor_visible = editor_visible(&app);
         state
             .editor_was_visible
             .store(editor_visible, Ordering::SeqCst);
@@ -41,13 +47,16 @@ pub fn begin_capture(app: AppHandle) {
             if let Some(editor) = app.get_webview_window(EDITOR_LABEL) {
                 let _ = editor.hide();
             }
+        }
+        let island_visible = island::hide(&app);
+        if shelf_window::close(&app) || editor_visible || island_visible {
             std::thread::sleep(Duration::from_millis(250));
         }
 
         let screens = match capture::grab_screens() {
             Ok(screens) => screens,
             Err(error) => {
-                state.selection.end();
+                end_selection(&app);
                 restore_focus(&app);
                 app.dialog()
                     .message(format!("{error:#}\n\n{}", capture::REFUSED))
@@ -65,10 +74,14 @@ pub fn begin_capture(app: AppHandle) {
         let result = app.run_on_main_thread(move || {
             #[cfg(target_os = "macos")]
             unhide(&handle);
-            let mut opened = false;
+            let state = handle.state::<AppState>();
+            let pointer = shelf_window::pointer(&handle);
+            let keyboard = keyboard_display(&geometries, pointer);
+            *state.keyboard.lock().expect("keyboard lock") = keyboard;
+            let mut opened = Vec::new();
             for geometry in geometries {
-                match open_overlay(&handle, geometry) {
-                    Ok(()) => opened = true,
+                match open_overlay(&handle, geometry, keyboard == Some(geometry.index)) {
+                    Ok(()) => opened.push(geometry),
                     Err(error) => {
                         eprintln!("axio-capture: overlay window {}: {error}", geometry.index);
                     }
@@ -76,9 +89,11 @@ pub fn begin_capture(app: AppHandle) {
             }
             // Without an overlay nothing would ever end this capture, and an
             // update or a move waits for its end.
-            if !opened {
-                cancel(&handle);
+            if opened.is_empty() {
+                return cancel(&handle);
             }
+            let keyboard = keyboard_display(&opened, pointer);
+            *state.keyboard.lock().expect("keyboard lock") = keyboard;
         });
         if result.is_err() {
             finish(&app);
@@ -86,31 +101,44 @@ pub fn begin_capture(app: AppHandle) {
     });
 }
 
-fn open_overlay(app: &AppHandle, geometry: ScreenGeometry) -> tauri::Result<()> {
-    let label = format!("{OVERLAY_PREFIX}{}", geometry.index);
+fn explain_full(app: &AppHandle) {
+    shelf_window::show(app);
+    app.dialog()
+        .message(shelf::FULL)
+        .title("No room for another capture")
+        .kind(MessageDialogKind::Warning)
+        .show(|_| {});
+}
+
+/// A monitor in the logical units the window builder takes.
+pub fn logical(geometry: ScreenGeometry) -> Frame {
+    // xcap already reports macOS monitors in points.
+    let scale = if cfg!(target_os = "macos") {
+        1.0
+    } else {
+        f64::from(geometry.scale_factor.max(0.01))
+    };
+    Frame {
+        x: f64::from(geometry.x) / scale,
+        y: f64::from(geometry.y) / scale,
+        width: f64::from(geometry.width) / scale,
+        height: f64::from(geometry.height) / scale,
+    }
+}
+
+fn label(index: usize) -> String {
+    format!("{OVERLAY_PREFIX}{index}")
+}
+
+fn open_overlay(app: &AppHandle, geometry: ScreenGeometry, focused: bool) -> tauri::Result<()> {
+    let label = label(geometry.index);
     let url = WebviewUrl::App(format!("overlay.html?monitor={}", geometry.index).into());
 
     // Size and position go through the builder, in logical units, so the
     // window is created at its final frame. Setting them afterwards is
     // asynchronous on macOS and `setContentSize` keeps the bottom-left corner
     // fixed, so a position-then-size sequence pushes the top edge off-screen.
-    let scale = f64::from(geometry.scale_factor.max(0.01));
-    #[cfg(target_os = "macos")]
-    let (x, y, width, height) = (
-        f64::from(geometry.x),
-        f64::from(geometry.y),
-        f64::from(geometry.width),
-        f64::from(geometry.height),
-    );
-    #[cfg(not(target_os = "macos"))]
-    let (x, y, width, height) = (
-        f64::from(geometry.x) / scale,
-        f64::from(geometry.y) / scale,
-        f64::from(geometry.width) / scale,
-        f64::from(geometry.height) / scale,
-    );
-    #[cfg(target_os = "macos")]
-    let _ = scale;
+    let frame = logical(geometry);
 
     let window = WebviewWindowBuilder::new(app, &label, url)
         .title("Axio Capture")
@@ -121,9 +149,9 @@ fn open_overlay(app: &AppHandle, geometry: ScreenGeometry) -> tauri::Result<()> 
         .skip_taskbar(true)
         .visible_on_all_workspaces(true)
         .accept_first_mouse(true)
-        .focused(true)
-        .position(x, y)
-        .inner_size(width, height)
+        .focused(focused)
+        .position(frame.x, frame.y)
+        .inner_size(frame.width, frame.height)
         // Shown by `overlay_show` once the page has drawn the frozen screen,
         // so the user never sees a blank window flash.
         .visible(false)
@@ -146,6 +174,53 @@ fn open_overlay(app: &AppHandle, geometry: ScreenGeometry) -> tauri::Result<()> 
         }
     });
     Ok(())
+}
+
+/// The display whose overlay takes the keyboard: the one the pointer is on, or
+/// else the first. The pointer is in the units of the geometry.
+fn keyboard_display(geometries: &[ScreenGeometry], pointer: Option<(f64, f64)>) -> Option<usize> {
+    let is_pointed = |display: &&ScreenGeometry| {
+        pointer.is_some_and(|(x, y)| {
+            let (left, top) = (f64::from(display.x), f64::from(display.y));
+            (left..left + f64::from(display.width)).contains(&x)
+                && (top..top + f64::from(display.height)).contains(&y)
+        })
+    };
+    let display = geometries.iter().find(is_pointed);
+    display.or(geometries.first()).map(|display| display.index)
+}
+
+fn takes_keyboard(keyboard: Option<usize>, overlay: &str) -> bool {
+    keyboard.is_some_and(|index| label(index) == overlay)
+}
+
+/// Show an overlay whose page has drawn the screen. The pages finish in any
+/// order, and one that took the keyboard late would clear a frame somebody
+/// had already placed on another display.
+pub fn reveal(window: &WebviewWindow) -> tauri::Result<()> {
+    let state = window.state::<AppState>();
+    let keyboard = *state.keyboard.lock().expect("keyboard lock");
+    if takes_keyboard(keyboard, window.label()) {
+        window.show()?;
+        return window.set_focus();
+    }
+    // `show` would give it the keyboard as well on macOS. Elsewhere it was
+    // created without the focus, which its first `show` respects.
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_app_kit::NSWindow;
+
+        let this = window.clone();
+        window.run_on_main_thread(move || {
+            if let Ok(ptr) = this.ns_window() {
+                // SAFETY: as in `raise_above_menu_bar`.
+                let ns_window: &NSWindow = unsafe { &*ptr.cast::<NSWindow>() };
+                ns_window.orderFrontRegardless();
+            }
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    window.show()
 }
 
 /// Log where an overlay actually ended up, for placement bugs.
@@ -206,7 +281,12 @@ pub fn finish(app: &AppHandle) {
     }
     let state = app.state::<AppState>();
     state.screens.lock().expect("screens lock").clear();
-    state.selection.end();
+    end_selection(app);
+}
+
+fn end_selection(app: &AppHandle) {
+    app.state::<AppState>().selection.end();
+    island::apply(app);
 }
 
 /// End the capture without a selection and give the focus back.
@@ -215,8 +295,14 @@ pub fn cancel(app: &AppHandle) {
     restore_focus(app);
 }
 
+pub fn editor_visible(app: &AppHandle) -> bool {
+    app.get_webview_window(EDITOR_LABEL)
+        .and_then(|window| window.is_visible().ok())
+        .unwrap_or(false)
+}
+
 #[cfg(target_os = "macos")]
-fn unhide(app: &AppHandle) {
+pub fn unhide(app: &AppHandle) {
     if objc2_app_kit::NSRunningApplication::currentApplication().isHidden() {
         let _ = app.show();
     }
@@ -253,6 +339,16 @@ pub fn restore_focus(app: &AppHandle) {
 
 /// Open the editor on the current capture, or tell an existing one to reload.
 pub fn show_editor(app: &AppHandle) {
+    open_editor(app, None);
+}
+
+/// The same editor beside what was just captured. One that is already open
+/// stays where the user put it.
+pub fn show_preview(app: &AppHandle, frame: Frame) {
+    open_editor(app, Some(frame));
+}
+
+fn open_editor(app: &AppHandle, frame: Option<Frame>) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         #[cfg(target_os = "macos")]
@@ -271,14 +367,17 @@ pub fn show_editor(app: &AppHandle) {
             #[cfg(target_os = "macos")]
             let _ = handle.set_activation_policy(tauri::ActivationPolicy::Regular);
         }
-        let built =
+        let builder =
             WebviewWindowBuilder::new(&handle, EDITOR_LABEL, WebviewUrl::App("index.html".into()))
                 .title("Axio Capture")
-                .inner_size(1100.0, 760.0)
-                .min_inner_size(640.0, 420.0)
-                .center()
-                .build();
-        match built {
+                .min_inner_size(EDITOR_MIN.0, EDITOR_MIN.1);
+        let builder = match frame {
+            Some(frame) => builder
+                .inner_size(frame.width, frame.height)
+                .position(frame.x, frame.y),
+            None => builder.inner_size(EDITOR_MAX.0, EDITOR_MAX.1).center(),
+        };
+        match builder.build() {
             Ok(window) => {
                 let this = window.clone();
                 // close_editor retains the draft in memory before destroying the window.
@@ -292,7 +391,12 @@ pub fn show_editor(app: &AppHandle) {
                     // With no window left, drop back to a menu-bar-only app.
                     tauri::WindowEvent::Destroyed => {
                         let app = this.app_handle().clone();
-                        restore_focus(&app);
+                        app.state::<AppState>().shelf().release();
+                        // Hiding the app would take an open shelf with it. The
+                        // shelf gets the focus by itself then.
+                        if !shelf_window::is_visible(&app) {
+                            restore_focus(&app);
+                        }
                         std::thread::spawn(move || {
                             std::thread::sleep(Duration::from_millis(100));
                             let mode = app.state::<AppState>().settings().dock_icon;
@@ -322,12 +426,18 @@ pub fn show_settings(app: &AppHandle) {
     });
 }
 
-/// Open an image file as the current capture and show the editor.
+/// Put an image file on the shelf and show it in the editor.
 pub fn open_file(app: &AppHandle, path: &std::path::Path) {
     match capture::load_file(path) {
         Ok(png) => {
-            let state = app.state::<AppState>();
-            *state.capture.lock().expect("capture lock") = Some(Capture::new(png));
+            let added = app
+                .state::<AppState>()
+                .shelf()
+                .add_if_room(png, shelf::now());
+            if added.is_none() {
+                return explain_full(app);
+            }
+            shelf_window::changed(app);
             show_editor(app);
         }
         Err(error) => {
@@ -341,5 +451,49 @@ pub fn open_file(app: &AppHandle, path: &std::path::Path) {
                     .blocking_show();
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two displays side by side, the second one left of the first.
+    fn displays() -> [ScreenGeometry; 2] {
+        [(0, 0), (1, -1280)].map(|(index, x)| ScreenGeometry {
+            index,
+            x,
+            y: 0,
+            width: 1280,
+            height: 800,
+            scale_factor: 2.0,
+        })
+    }
+
+    /// The pages finish drawing in any order, and the last one used to win.
+    #[test]
+    fn one_overlay_takes_the_keyboard_whichever_is_ready_first() {
+        for (pointer, expected) in [
+            (Some((10.0, 10.0)), 0),
+            (Some((-1.0, 799.0)), 1),
+            (Some((5000.0, 10.0)), 0),
+            (None, 0),
+        ] {
+            let keyboard = keyboard_display(&displays(), pointer);
+            for ready in [[0, 1], [1, 0]] {
+                let taken: Vec<usize> = ready
+                    .into_iter()
+                    .filter(|index| takes_keyboard(keyboard, &label(*index)))
+                    .collect();
+                assert_eq!(taken, [expected], "{pointer:?}, {ready:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_display_without_an_overlay_is_not_given_the_keyboard() {
+        let [_, second] = displays();
+        assert_eq!(keyboard_display(&[second], Some((10.0, 10.0))), Some(1));
+        assert_eq!(keyboard_display(&[], None), None);
     }
 }
