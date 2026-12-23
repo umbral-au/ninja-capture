@@ -28,6 +28,28 @@ body {
   flex-direction: column;
 }
 
+[hidden] {
+  display: none !important;
+}
+
+#views {
+  display: flex;
+  gap: 4px;
+  padding: 10px 12px 0;
+}
+
+#views button[aria-selected="true"] {
+  border-color: var(--accent);
+  background: rgba(124, 92, 255, 0.22);
+}
+
+section {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
 header {
   display: flex;
   align-items: center;
@@ -47,7 +69,8 @@ main {
   padding: 0 12px;
 }
 
-#cards {
+#cards,
+#clip-list {
   display: grid;
   gap: 10px;
   margin: 0;
@@ -55,14 +78,28 @@ main {
   list-style: none;
 }
 
-#cards li {
+#cards li,
+#clip-list li {
   display: grid;
-  grid-template-columns: 96px 1fr;
   gap: 8px 12px;
   padding: 10px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--panel);
+}
+
+#cards li {
+  grid-template-columns: 96px 1fr;
+}
+
+.words {
+  display: -webkit-box;
+  max-height: 4.2em;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
 }
 
 .picture {
@@ -84,7 +121,10 @@ main {
 
 .picture p,
 .about p,
-.about h2 {
+.about h2,
+.words,
+.origin,
+#clips-state {
   margin: 0;
 }
 
@@ -92,8 +132,15 @@ main {
   font-size: 13px;
 }
 
+#clips-state {
+  padding: 0 12px 8px;
+}
+
 .about p,
 footer,
+.origin,
+#clips-state,
+#clips-empty,
 #empty {
   color: var(--muted);
 }

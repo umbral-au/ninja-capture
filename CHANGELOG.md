@@ -14,6 +14,13 @@
   your captures and opens the shelf. Without a notch it sits under the menu
   bar. It is off until you turn it on, never takes the focus while you type
   and hides during a capture.
+- macOS: the shelf can keep a **clipboard history**. It is off until you turn
+  it on in Settings. It holds 50 pieces of text for up to 8 hours, only in
+  memory, and copies them back without pasting. It skips what an app marks
+  private, apps you list, and text that looks like a password, key, sign-in
+  code or card number. It can miss a secret that looks like ordinary text.
+  Pause it, clear it or turn it off at any time; turning it off deletes
+  everything it held.
 - The editor opens beside the area you captured, with the five most used
   tools in view and the rest under **More**. **Keep** closes it and leaves
   the capture on the shelf.

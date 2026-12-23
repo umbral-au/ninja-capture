@@ -13,7 +13,9 @@ use crate::settings::{AfterCapture, Settings};
 use crate::shelf::{self, Export, Exports};
 use crate::state::AppState;
 use crate::toolkit::{self, Toolkit};
-use crate::{capture, export, hotkey, island, naming, overlay, placement, settings, shelf_window};
+use crate::{
+    capture, clipboard, export, hotkey, island, naming, overlay, placement, settings, shelf_window,
+};
 
 #[derive(Serialize)]
 pub struct AppInfo {
@@ -72,29 +74,34 @@ pub fn get_toolkit(state: State<'_, AppState>) -> Toolkit {
     state.toolkit()
 }
 
-/// The shortcut goes first because the operating system may refuse it, and
-/// goes back when the file cannot be written.
 #[tauri::command]
 pub fn set_toolkit(
     app: AppHandle,
     window: WebviewWindow,
-    state: State<'_, AppState>,
     toolkit: Toolkit,
 ) -> Result<Toolkit, String> {
     editor_only(&window)?;
+    store_toolkit(&app, toolkit)
+}
+
+/// The shortcut goes first because the operating system may refuse it, and
+/// goes back when the file cannot be written. Call this on the main thread.
+pub fn store_toolkit(app: &AppHandle, toolkit: Toolkit) -> Result<Toolkit, String> {
+    let state = app.state::<AppState>();
     let toolkit = toolkit.tidy();
     let previous = state.toolkit();
     let bind =
-        |toolkit: &Toolkit| hotkey::bind(&app, Action::Shelf, toolkit.shelf_shortcut.as_deref());
+        |toolkit: &Toolkit| hotkey::bind(app, Action::Shelf, toolkit.shelf_shortcut.as_deref());
     bind(&toolkit)?;
-    if let Err(error) = toolkit::path(&app).and_then(|path| toolkit::save(&path, &toolkit)) {
+    if let Err(error) = toolkit::path(app).and_then(|path| toolkit::save(&path, &toolkit)) {
         return Err(settings::with_rollback(
             format!("{error:#}"),
             bind(&previous),
         ));
     }
     *state.toolkit.lock().map_err(|e| e.to_string())? = toolkit.clone();
-    island::apply(&app);
+    island::apply(app);
+    clipboard::apply(app);
     Ok(toolkit)
 }
 

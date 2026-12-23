@@ -272,3 +272,58 @@ export function islandCounts(): Promise<IslandCounts> {
 export function islandOpen(): Promise<void> {
   return invoke("island_open");
 }
+
+/** Why something copied was not kept. */
+export type ClipSkip = "blocked" | "private" | "remote" | "app" | "not-text" | "too-long" | "secret";
+
+export interface ClipLine {
+  id: number;
+  /** The beginning of it. */
+  text: string;
+  /** How many characters are not in `text`. */
+  more: number;
+  /** The app in front when it was copied, which is a guess. */
+  app: string | null;
+  copied: number;
+  /** When it leaves by itself, or null while it is pinned. */
+  leaves: number | null;
+  pinned: boolean;
+}
+
+export interface Clips {
+  state: "off" | "paused" | "on";
+  skipped: number;
+  last: ClipSkip | null;
+  /** Newest first. */
+  lines: ClipLine[];
+}
+
+export function clipsList(): Promise<Clips> {
+  return invoke("clips_list");
+}
+
+/** Put it back on the clipboard. Resolves to whether the shelf should close. */
+export function clipsCopy(id: number): Promise<boolean> {
+  return invoke("clips_copy", { id });
+}
+
+export function clipsPin(id: number): Promise<void> {
+  return invoke("clips_pin", { id });
+}
+
+export function clipsRemove(id: number): Promise<void> {
+  return invoke("clips_remove", { id });
+}
+
+export function clipsClear(pins: boolean): Promise<void> {
+  return invoke("clips_clear", { pins });
+}
+
+export function clipsPause(paused: boolean): Promise<void> {
+  return invoke("clips_pause", { paused });
+}
+
+/** Keep nothing more from the app this one came from. Resolves to its name. */
+export function clipsExclude(id: number): Promise<string> {
+  return invoke("clips_exclude", { id });
+}

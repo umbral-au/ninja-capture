@@ -148,6 +148,27 @@ describe("shelf settings", () => {
     await vi.waitFor(() => expect(ipc.setToolkit).toHaveBeenCalledWith({ ...toolkit, clipboard_paused: true }));
   });
 
+  test("clipboard history is off until it is ticked, with its limits beside it", async () => {
+    expect(input("clipboard").checked).toBe(false);
+    expect(input("clipboard_skip").value).toBe("Passwords");
+    expect(element("clipboard-help").textContent).toContain("can miss");
+    input("clipboard").checked = true;
+    input("clipboard_skip").value = "Passwords\n Mail \n\n";
+    submit();
+    await vi.waitFor(() => expect(ipc.setToolkit).toHaveBeenCalledExactlyOnceWith(
+      { ...toolkit, clipboard: true, clipboard_skip: ["Passwords", "Mail"] },
+    ));
+  });
+
+  test("an app excluded on the shelf stays excluded when other settings are saved", async () => {
+    vi.mocked(ipc.getToolkit).mockResolvedValue({ ...toolkit, clipboard_skip: ["Passwords", "Notes"] });
+    input("island").checked = true;
+    submit();
+    await vi.waitFor(() => expect(ipc.setToolkit).toHaveBeenCalledExactlyOnceWith(
+      { ...toolkit, island: true, clipboard_skip: ["Passwords", "Notes"] },
+    ));
+  });
+
   test("a refused shelf shortcut is explained and stays editable", async () => {
     vi.mocked(ipc.setToolkit).mockRejectedValueOnce('"Alt+F9" already takes a capture');
     input("shelf_shortcut").value = "Alt+F9";

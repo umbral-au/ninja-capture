@@ -15,12 +15,14 @@ import {
   startCapture,
   type Card,
 } from "../shared/ipc";
+import { start } from "./clips";
+import { busy, leavesIn, plural, run, status, text, timeOf } from "./page";
 
 type Action = "copy" | "save" | "edit" | "pin" | "remove";
 
+const captures = document.getElementById("captures") as HTMLElement;
 const list = document.getElementById("cards") as HTMLUListElement;
 const empty = document.getElementById("empty") as HTMLParagraphElement;
-const status = document.getElementById("status") as HTMLParagraphElement;
 const capture = document.getElementById("capture") as HTMLButtonElement;
 const clear = document.getElementById("clear") as HTMLButtonElement;
 
@@ -29,9 +31,7 @@ let cards: Card[] = [];
 const pictures = new Map<number, { revision: number; url: string }>();
 /** What a second press removes for good. */
 let confirming: number | "all" | null = null;
-let busy = false;
 
-const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 const atRisk = (card: Card) => !card.used || card.pinned;
 
 function stays(card: Card): string {
@@ -39,8 +39,7 @@ function stays(card: Card): string {
   if (card.pinned) return "Pinned";
   if (!card.used) return "Not copied or saved yet";
   if (card.leaves === null) return "";
-  const minutes = Math.max(1, Math.round((card.leaves - Date.now()) / 60_000));
-  return `Leaves in ${minutes >= 60 ? `${Math.round(minutes / 60)} h` : `${minutes} min`}`;
+  return leavesIn(card.leaves);
 }
 
 function contents(card: Card): string {
@@ -51,12 +50,6 @@ function contents(card: Card): string {
   return `${marks}, ${card.covers === 1 ? "1 of them a cover" : `${card.covers} of them covers`}`;
 }
 
-function text<K extends keyof HTMLElementTagNameMap>(tag: K, words: string): HTMLElementTagNameMap[K] {
-  const element = document.createElement(tag);
-  element.textContent = words;
-  return element;
-}
-
 function button(card: Card, action: Action, label: string, keys: string): HTMLButtonElement {
   const element = text("button", label);
   element.dataset.action = action;
@@ -65,10 +58,7 @@ function button(card: Card, action: Action, label: string, keys: string): HTMLBu
   return element;
 }
 
-function nameOf(card: Card): string {
-  const time = new Date(card.taken).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  return `Capture at ${time}`;
-}
+const nameOf = (card: Card) => `Capture at ${timeOf(card.taken)}`;
 
 function pictureOf(card: Card): HTMLDivElement {
   const picture = document.createElement("div");
@@ -144,6 +134,7 @@ function render(): void {
   empty.hidden = cards.length > 0;
   clear.disabled = cards.every((card) => card.open);
   clear.textContent = confirming === "all" ? "Clear for good" : "Clear";
+  if (captures.hidden) return;
   // Clear turns itself off, and a disabled button holds no focus.
   const elsewhere = document.activeElement?.matches("button:enabled") ?? false;
   if (!before && elsewhere) return;
@@ -174,19 +165,6 @@ function confirmed(what: number | "all", question: string): boolean {
   if (what === "all") clear.textContent = "Clear for good";
   else find(what, "remove")?.replaceChildren("Remove for good");
   return false;
-}
-
-/** One thing at a time, so a second press cannot copy twice. */
-async function run(work: () => Promise<string>): Promise<void> {
-  if (busy) return;
-  busy = true;
-  try {
-    status.textContent = await work();
-  } catch (error) {
-    status.textContent = String(error);
-  } finally {
-    busy = false;
-  }
 }
 
 function act(id: number, action: Action): void {
@@ -254,6 +232,7 @@ document.addEventListener("keydown", (event) => {
     void shelfClose();
     return;
   }
+  if (captures.hidden) return;
   const at = focused();
   if (key === "arrowdown" || key === "arrowup") {
     event.preventDefault();
@@ -317,7 +296,7 @@ async function main(): Promise<void> {
   } catch {
     // Outside Tauri there is no event bridge.
   }
-  await load();
+  await Promise.all([load(), start()]);
 }
 
 void main();

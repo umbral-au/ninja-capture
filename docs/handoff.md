@@ -3,8 +3,9 @@
 This source is version 0.2.1. It has the unreleased
 [0.2.0 changes](../CHANGELOG.md#020-unreleased) (manual Redact, export
 safeguards, draft recovery and display fixes) and the unreleased
-[0.2.1 macOS fixes](../CHANGELOG.md#021-unreleased) to moving, updating and
-Screen Recording permission. The [September 5 release
+[0.2.1 changes](../CHANGELOG.md#021-unreleased): the shelf, the island and
+clipboard history, and the macOS fixes to moving, updating and Screen Recording
+permission. The [September 5 release
 verification](change-set-2026-09-05.md#public-release-verification) applies
 to v0.1.1.
 
@@ -18,7 +19,8 @@ that exists yet. By owner decision the first cut is the ShareX basics, and
 they ship first.
 
 Stack: Tauri 2, Rust for everything that touches the OS, plain TypeScript
-and Vite for the two web pages (overlay, editor). No frontend framework.
+and Vite for the web pages (overlay, editor, shelf, island). No frontend
+framework.
 Apache-2.0, public from day one.
 
 ## Where everything is
@@ -125,6 +127,12 @@ Read `AGENTS.md` for the module map. The shape:
   opens the shelf, on the main display of a Mac. It exists only while it is
   turned on, and `overlay.rs` hides it before a capture and brings it back
   when the selection ends.
+- **Clipboard history** (`clips.rs`, `secrets.rs`, `clipboard.rs`,
+  `src/shelf/clips.ts`): the first two are the rules and never touch the
+  system; `Board` is what they may ask of it. `clipboard.rs` compares the
+  pasteboard's change count twice a second, on its own thread, only while the
+  history is on. Every pause or restart is a new session, so something read
+  before a pause cannot arrive after it.
 - **IPC** (`commands.rs`, `src/shared/ipc.ts`): images cross as raw bytes,
   never base64. Export takes the marks and the PNG made from them in one raw
   body (`unframe`), with the action and the capture in headers.
@@ -205,6 +213,12 @@ Read `AGENTS.md` for the module map. The shape:
   no permission and no mouse watcher. macOS does not say whether it uses the
   notch itself, so the island is off by default and the panel says when to
   leave it off. Rounded corners would need a private transparency setting.
+- **Clipboard history reads the text last.** The private marks and the app in
+  front are checked first, so most secrets are refused unread. The patterns in
+  `secrets.rs` err towards skipping. No pattern recognises a passphrase of
+  ordinary words, and Settings says so.
+- **The clipboard is read off the main thread.** macOS may show a question
+  first, and the read waits for the answer.
 - **A full shelf refuses before the screen freezes.** Refusing afterwards
   would leave the new capture with nowhere to go.
 - **Selections and installs take turns.** `Selection` is free, selecting or
@@ -272,6 +286,14 @@ touches the notch or sits under the menu bar, stays out of full-screen apps,
 and never interrupts typing when it appears. It stays on show after the shelf
 closes and the focus goes back, is absent from captures, and follows the main
 display when one is unplugged or rearranged.
+
+**Clipboard check, not run yet.** Use an isolated Mac account with made-up
+text, never a personal clipboard. Turn the history on and check what macOS
+asks, and what the shelf says after Allow, after Don't Allow and with access
+denied in System Settings. Copy from a password manager with a made-up entry:
+the count rises and the text appears nowhere. Copy during a pause, resume, and
+check that it never appears. Quit, then search the settings folder for the
+copied text.
 
 **Display scale check.** Move the editor from 2× to 1× and back at a fixed
 window size. A 1280 × 640 image in a 1100 × 604 stage should occupy

@@ -11,7 +11,7 @@ use crate::picture::Final;
 use crate::placement::{self, Frame};
 use crate::shelf::{self, Export, Item};
 use crate::state::AppState;
-use crate::{commands, export, island, overlay};
+use crate::{clipboard, commands, export, island, overlay};
 
 pub const SHELF_LABEL: &str = "shelf";
 const THUMBNAIL: u32 = 320;
@@ -22,7 +22,7 @@ pub fn changed(app: &AppHandle) {
     let _ = app.emit("shelf-changed", ());
 }
 
-/// Let used captures leave on time even when nobody looks at the shelf.
+/// Let used captures and old clips leave on time when nobody looks.
 pub fn sweep(app: AppHandle) {
     std::thread::spawn(move || {
         loop {
@@ -30,6 +30,7 @@ pub fn sweep(app: AppHandle) {
             if app.state::<AppState>().shelf().expire(shelf::now()) {
                 changed(&app);
             }
+            clipboard::sweep(&app);
             // The displays may have been rearranged without moving it.
             island::apply(&app);
         }
@@ -125,7 +126,7 @@ pub fn close(app: &AppHandle) -> bool {
         .is_some_and(|window| window.destroy().is_ok())
 }
 
-fn shelf_only(window: &WebviewWindow) -> Result<(), String> {
+pub fn shelf_only(window: &WebviewWindow) -> Result<(), String> {
     if window.label() == SHELF_LABEL {
         Ok(())
     } else {

@@ -114,6 +114,9 @@ settings panel:
   under the menu bar of the main display. Off by default. Leave it off if
   macOS already uses your notch.
 
+- **Keep a clipboard history on the shelf** (macOS) · unreleased: see
+  [Clipboard history](#clipboard-history). Off by default.
+
 The last tool, colour and stroke width are remembered automatically. Settings
 live in the platform config directory (on macOS
 `~/Library/Application Support/me.umbra.axio-capture/`); the panel shows the
@@ -136,6 +139,33 @@ applies the grant too. If nothing relaunches Capture, quit it from its menu
 bar icon and open it again.
 
 If the app cannot check the permission, it asks without resetting the entry.
+
+## Clipboard history
+
+Unreleased, macOS only and off until you turn it on in Settings. Until then
+Capture never looks at the clipboard. It appears as a second tab on the shelf.
+
+- It starts with the next thing you copy and keeps text only: 50 pieces for up
+  to 8 hours, and up to 20 pins that stay until you remove them or quit.
+- It is only in memory. It is never written to disk, logged or sent anywhere.
+- It does not read what an app marks private, what comes from another device,
+  or what you copy in an app on your list. The list starts with common password
+  managers; **Never keep from** on any item adds its app.
+- It drops text over 20,000 characters and text that looks like a password,
+  key, sign-in code or card number. It counts what it dropped and says why the
+  last one was, without keeping any of it.
+- **Pause** lasts until you resume, also after a restart. What you copy in the
+  meantime never appears. Turning the history off deletes everything in it,
+  pins included.
+- It copies back. It never pastes into another app.
+
+It cannot catch everything. A passphrase made of ordinary words looks like any
+other text. macOS does not say which app copied something, so Capture goes by
+the app in front, which can be wrong. Pause it before you copy a secret that
+your password manager does not handle.
+
+macOS may ask whether Capture may read the clipboard. If you refuse, the shelf
+says so and keeps nothing.
 
 ## Updates
 

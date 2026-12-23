@@ -1,12 +1,14 @@
 //! Axio Capture: region screenshots with an annotation editor.
 //!
 //! Rust owns every screen pixel and every side effect (capture, windows,
-//! clipboard, files, hotkeys). The two web pages only draw: the overlay draws
-//! the frozen screen and a selection rectangle, the editor draws the crop and
-//! the annotations on top of it.
+//! clipboard, files, hotkeys). The web pages only draw: the overlay draws the
+//! frozen screen and a selection rectangle, the editor draws the crop and the
+//! annotations on top of it, and the shelf and the island show what is kept.
 
 mod capture;
 mod cli;
+mod clipboard;
+mod clips;
 mod commands;
 mod discard;
 mod ending;
@@ -20,6 +22,7 @@ mod overlay;
 mod permission;
 mod picture;
 mod placement;
+mod secrets;
 mod selection;
 mod settings;
 mod shelf;
@@ -102,6 +105,7 @@ pub fn run() {
             cli::handle(&handle, std::env::args().skip(1), None, false);
             shelf_window::sweep(handle.clone());
             island::apply(&handle);
+            clipboard::apply(&handle);
             let startup = handle.clone();
             std::thread::spawn(move || {
                 install::offer_move_to_applications(&startup);
@@ -140,6 +144,13 @@ pub fn run() {
             shelf_window::shelf_close,
             island::island_counts,
             island::island_open,
+            clipboard::clips_list,
+            clipboard::clips_copy,
+            clipboard::clips_pin,
+            clipboard::clips_remove,
+            clipboard::clips_clear,
+            clipboard::clips_pause,
+            clipboard::clips_exclude,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Axio Capture")

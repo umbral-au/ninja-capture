@@ -13,8 +13,9 @@ vi.mock("@tauri-apps/api/event", () => ({
 vi.mock("../src/shared/ipc", () => ({
   startCapture: vi.fn(), shelfList: vi.fn(), shelfThumbnail: vi.fn(), shelfCopy: vi.fn(),
   shelfSave: vi.fn(), shelfEdit: vi.fn(), shelfPin: vi.fn(), shelfRemove: vi.fn(),
-  shelfClear: vi.fn(), shelfClose: vi.fn(),
+  shelfClear: vi.fn(), shelfClose: vi.fn(), clipsList: vi.fn(),
 }));
+const noClips: ipc.Clips = { state: "off", skipped: 0, last: null, lines: [] };
 
 const NOW = new Date("2026-12-23T19:42:00").getTime();
 const card = (id: number, changes: Partial<ipc.Card> = {}): ipc.Card => ({
@@ -39,12 +40,14 @@ beforeAll(async () => {
   URL.revokeObjectURL = vi.fn();
   vi.spyOn(Date, "now").mockReturnValue(NOW);
   vi.mocked(ipc.shelfList).mockResolvedValue([]);
+  vi.mocked(ipc.clipsList).mockResolvedValue(noClips);
   await import("../src/shelf/main");
   await vi.waitFor(() => expect(document.getElementById("empty")!.hidden).toBe(false));
 });
 beforeEach(async () => {
   for (const mock of Object.values(ipc)) if (vi.isMockFunction(mock)) mock.mockReset();
   vi.mocked(ipc.shelfThumbnail).mockResolvedValue(new Blob());
+  vi.mocked(ipc.clipsList).mockResolvedValue(noClips);
   vi.mocked(ipc.shelfCopy).mockResolvedValue(false);
   vi.mocked(ipc.shelfSave).mockResolvedValue("/captures/one.png");
   await show();

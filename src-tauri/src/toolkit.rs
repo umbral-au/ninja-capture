@@ -56,6 +56,8 @@ impl Toolkit {
     /// ours whatever the page sent.
     pub fn tidy(mut self) -> Self {
         self.schema = SCHEMA;
+        // Turning it on again should not find it paused.
+        self.clipboard_paused &= self.clipboard;
         self.shelf_shortcut = self
             .shelf_shortcut
             .map(|text| text.trim().to_string())
@@ -238,6 +240,7 @@ mod tests {
     fn what_is_typed_is_tidied() {
         let toolkit = Toolkit {
             schema: 9,
+            clipboard_paused: true,
             shelf_shortcut: Some("  ".into()),
             clipboard_skip: [" Passwords ", "", "passwords", "Notes"]
                 .map(String::from)
@@ -246,6 +249,7 @@ mod tests {
         }
         .tidy();
         assert_eq!(toolkit.schema, SCHEMA);
+        assert!(!toolkit.clipboard_paused, "it is off");
         assert_eq!(toolkit.shelf_shortcut, None);
         assert_eq!(toolkit.clipboard_skip, ["Passwords", "Notes"]);
     }

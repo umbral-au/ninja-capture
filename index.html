@@ -140,6 +140,20 @@
               Without a notch it is a small tab under the menu bar. Leave it off if macOS already
               uses your notch. The menu bar icon and the shortcut open the same shelf.
             </p>
+            <label class="row check">
+              <input type="checkbox" name="clipboard" />
+              <span>Keep a clipboard history on the shelf</span>
+            </label>
+            <p class="help" id="clipboard-help">
+              Keeps text you copy in any app, up to 50 items for 8 hours, only in memory. Skips
+              what an app marks private, the apps below, and text that looks like a password, key,
+              sign-in code or card number. It can miss a secret that looks like ordinary text, so
+              pause it before you copy one. macOS may ask before it allows this.
+            </p>
+            <label class="row">
+              <span>Never keep copies from (one app per line)</span>
+              <textarea name="clipboard_skip" rows="4" spellcheck="false"></textarea>
+            </label>
           </div>
         </fieldset>
         <p class="help">The last tool, colour and width you used are remembered automatically.</p>

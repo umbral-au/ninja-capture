@@ -3,6 +3,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use image::RgbaImage;
 
+use crate::clips::History;
 use crate::ending::Endings;
 use crate::hotkey::Bindings;
 use crate::selection::Selection;
@@ -43,6 +44,7 @@ pub enum FocusTarget {
 pub struct AppState {
     pub screens: Mutex<Vec<Screen>>,
     shelf: Mutex<Shelf>,
+    clips: Mutex<History>,
     pub selection: Selection,
     pub endings: Endings,
     /// Whether the editor was visible when the capture began, so a cancel
@@ -66,6 +68,10 @@ impl AppState {
 
     pub fn shelf(&self) -> MutexGuard<'_, Shelf> {
         self.shelf.lock().expect("shelf lock")
+    }
+
+    pub fn clips(&self) -> MutexGuard<'_, History> {
+        self.clips.lock().expect("clips lock")
     }
 
     /// Whether ending the process loses a capture nobody has copied or saved,

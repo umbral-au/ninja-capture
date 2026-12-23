@@ -1039,6 +1039,8 @@ function closeSettings(): void {
 
 /** Settings for the shelf. Disabled until they are read, so blanks never replace them. */
 const toolkitFields = $<HTMLFieldSetElement>("toolkit");
+const skipField = field<HTMLTextAreaElement>("clipboard_skip");
+let skipAsOpened = "";
 
 async function openToolkit(): Promise<void> {
   toolkitFields.disabled = true;
@@ -1046,6 +1048,9 @@ async function openToolkit(): Promise<void> {
     const current = await getToolkit();
     field<HTMLInputElement>("shelf_shortcut").value = current.shelf_shortcut ?? "";
     field<HTMLInputElement>("island").checked = current.island;
+    field<HTMLInputElement>("clipboard").checked = current.clipboard;
+    skipField.value = current.clipboard_skip.join("\n");
+    skipAsOpened = skipField.value;
     toolkitFields.disabled = false;
   } catch (error) {
     console.error(error);
@@ -1055,11 +1060,18 @@ async function openToolkit(): Promise<void> {
 async function saveToolkit(): Promise<void> {
   if (toolkitFields.disabled) return;
   const shortcut = field<HTMLInputElement>("shelf_shortcut").value.trim();
+  const skip = skipField.value;
+  // Read again: the shelf may have paused the history or listed another app
+  // since the panel opened.
+  const current = await getToolkit();
   await setToolkit({
-    // Read again: the shelf may have changed the rest since the panel opened.
-    ...await getToolkit(),
+    ...current,
     shelf_shortcut: shortcut === "" ? null : shortcut,
     island: field<HTMLInputElement>("island").checked,
+    clipboard: field<HTMLInputElement>("clipboard").checked,
+    clipboard_skip: skip === skipAsOpened
+      ? current.clipboard_skip
+      : skip.split("\n").map((app) => app.trim()).filter(Boolean),
   });
 }
 
