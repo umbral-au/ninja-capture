@@ -30,8 +30,8 @@ Apache-2.0, public from day one.
 | Source | [umbral-au/ninja-capture](https://github.com/umbral-au/ninja-capture), branch `main` |
 | Published release | [Axio Capture v0.1.1](https://github.com/umbral-au/ninja-capture/releases/tag/v0.1.1) |
 | Update feed | `https://github.com/umbral-au/ninja-capture/releases/latest/download/latest.json`, declared in `src-tauri/tauri.conf.json` under `plugins.updater` |
-| Updater signing key | Private: `~/.tauri/axio-capture.key` on the owner's Mac (no password); backed up as a note in Proton Pass, vault **Umbra**, "axio-capture updater signing key"; set as repository secret `TAURI_SIGNING_PRIVATE_KEY`. Public half is in `tauri.conf.json`. **Losing the private key means no installed copy can ever update again.** |
-| Code-signing identity | `Developer ID Application: KIAN PHILIP WATKINS (N7447R8KW2)` in the owner's login Keychain; verified September 5 signed build, expires September 6, 2031. The Apple Silicon 0.1.1 candidate is notarized/stapled through the reviewed one-off release workflow. CI still has no Developer ID certificate secrets; its macOS outputs require replacement or separate signing/notarization. |
+| Updater signing key | Private: held by the owner, with a private backup, and set as repository secret `TAURI_SIGNING_PRIVATE_KEY`. Public half is in `tauri.conf.json`. **Losing the private key means no installed copy can ever update again.** |
+| Code-signing identity | The owner's Developer ID Application certificate; verified September 5 signed build, expires September 6, 2031. The Apple Silicon 0.1.1 candidate is notarized/stapled through the reviewed one-off release workflow. CI still has no Developer ID certificate secrets; its macOS outputs require replacement or separate signing/notarization. |
 | Installed copy | `/Applications/Axio Capture.app` on the owner's Mac, a local signed build of 0.1.0 |
 | Settings file | `~/Library/Application Support/me.umbra.axio-capture/settings.json` (macOS); platform config dir elsewhere |
 | Captures | `~/Pictures/Axio Capture` by default; configurable |
@@ -54,7 +54,7 @@ Signed local release, which is the form that keeps the macOS Screen
 Recording grant across rebuilds:
 
 ```bash
-APPLE_SIGNING_IDENTITY="Apple Development: KIAN PHILIP WATKINS (48XQCW9X5U)" \
+APPLE_SIGNING_IDENTITY="Apple Development: Your Name (TEAMID)" \
   TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/axio-capture.key)" \
   TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" pnpm app:build
 ```
