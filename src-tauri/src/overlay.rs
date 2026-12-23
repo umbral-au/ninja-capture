@@ -14,9 +14,10 @@ pub const EDITOR_LABEL: &str = "editor";
 const OVERLAY_PREFIX: &str = "overlay-";
 
 /// Hotkey, tray and second-instance entry point. Never blocks the caller.
+/// Ignored while a capture is in progress, and while an update or a move is
+/// installing, which would cut it short.
 pub fn begin_capture(app: AppHandle) {
-    let state = app.state::<AppState>();
-    if state.capturing.swap(true, Ordering::SeqCst) {
+    if !app.state::<AppState>().selection.begin() {
         return;
     }
 
@@ -24,7 +25,7 @@ pub fn begin_capture(app: AppHandle) {
         let state = app.state::<AppState>();
 
         if crate::permission::ensure_screen_capture(&app).is_err() {
-            state.capturing.store(false, Ordering::SeqCst);
+            state.selection.end();
             return;
         }
 
@@ -46,7 +47,7 @@ pub fn begin_capture(app: AppHandle) {
         let screens = match capture::grab_screens() {
             Ok(screens) => screens,
             Err(error) => {
-                state.capturing.store(false, Ordering::SeqCst);
+                state.selection.end();
                 restore_focus(&app);
                 app.dialog()
                     .message(format!(
@@ -66,10 +67,19 @@ pub fn begin_capture(app: AppHandle) {
         let result = app.run_on_main_thread(move || {
             #[cfg(target_os = "macos")]
             unhide(&handle);
+            let mut opened = false;
             for geometry in geometries {
-                if let Err(error) = open_overlay(&handle, geometry) {
-                    eprintln!("axio-capture: overlay window {}: {error}", geometry.index);
+                match open_overlay(&handle, geometry) {
+                    Ok(()) => opened = true,
+                    Err(error) => {
+                        eprintln!("axio-capture: overlay window {}: {error}", geometry.index);
+                    }
                 }
+            }
+            // Without an overlay nothing would ever end this capture, and an
+            // update or a move waits for its end.
+            if !opened {
+                cancel(&handle);
             }
         });
         if result.is_err() {
@@ -129,6 +139,14 @@ fn open_overlay(app: &AppHandle, geometry: ScreenGeometry) -> tauri::Result<()> 
     }
     #[cfg(target_os = "macos")]
     raise_above_menu_bar(&window);
+    // Closed by the system rather than by its page, for example with Alt+F4.
+    let handle = app.clone();
+    window.on_window_event(move |event| {
+        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            api.prevent_close();
+            cancel(&handle);
+        }
+    });
     Ok(())
 }
 
@@ -190,7 +208,13 @@ pub fn finish(app: &AppHandle) {
     }
     let state = app.state::<AppState>();
     state.screens.lock().expect("screens lock").clear();
-    state.capturing.store(false, Ordering::SeqCst);
+    state.selection.end();
+}
+
+/// End the capture without a selection and give the focus back.
+pub fn cancel(app: &AppHandle) {
+    finish(app);
+    restore_focus(app);
 }
 
 #[cfg(target_os = "macos")]
@@ -204,7 +228,7 @@ pub fn restore_focus(app: &AppHandle) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         let state = handle.state::<AppState>();
-        if state.capturing.load(Ordering::SeqCst) {
+        if state.selection.active() {
             return;
         }
         #[cfg(target_os = "macos")]

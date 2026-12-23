@@ -13,6 +13,7 @@ pub fn offer_move_to_applications(app: &tauri::AppHandle) {
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
     use crate::discard::{self, Outcome};
+    use crate::ending::{self, Installed, Task};
 
     if cfg!(debug_assertions) {
         return;
@@ -55,6 +56,7 @@ pub fn offer_move_to_applications(app: &tauri::AppHandle) {
     } else {
         ""
     };
+    state.selection.wait();
     let ok = app
         .dialog()
         .message(format!(
@@ -76,26 +78,29 @@ pub fn offer_move_to_applications(app: &tauri::AppHandle) {
         return;
     }
 
-    let moved = discard::guard(
-        || discard::held(app),
-        |stage| discard::ask(app, bundle::discard_prompt(stage)),
-        || bundle::replace(&source, &target, ditto),
+    let claim = match state.endings.claim(Task::Move) {
+        Ok(claim) => claim,
+        Err(blocker) => return ending::explain(app, blocker),
+    };
+    let installed = Installed::Move { to: target.clone() };
+    let moved = ending::install(
+        &state,
+        claim,
+        || Ok::<_, String>(()),
+        |stage| discard::ask(app, bundle::discard_prompt(stage, &installed)),
+        |()| {
+            bundle::replace(&source, &target, ditto)?;
+            Ok(installed.clone())
+        },
     );
     match moved {
-        Ok(Outcome::Finished) => {}
-        Ok(Outcome::Declined | Outcome::Kept) => return,
+        Ok(Outcome::Finished) => ending::finish(app),
+        Ok(Outcome::Declined | Outcome::Kept) => {}
         Err(message) => {
+            state.selection.wait();
             fail(app, &message);
-            return;
         }
     }
-    // Launch the moved copy after this one has exited, or the single-instance
-    // guard would hand the launch straight back to us.
-    let _ = std::process::Command::new("sh")
-        .arg("-c")
-        .arg(format!("sleep 1; open \"{}\"", target.display()))
-        .spawn();
-    app.exit(0);
 }
 
 /// `ditto` copies a bundle faithfully (resource forks, symlinks, permissions).
@@ -157,8 +162,9 @@ mod bundle {
     use std::path::{Path, PathBuf};
 
     use crate::discard::{Prompt, Stage};
+    use crate::ending::Installed;
 
-    pub fn discard_prompt(stage: Stage) -> Prompt {
+    pub fn discard_prompt(stage: Stage, installed: &Installed) -> Prompt {
         match stage {
             Stage::Before => Prompt {
                 title: "Save your capture before moving?",
@@ -170,15 +176,7 @@ mod bundle {
                     .into(),
                 proceed: "Discard and move",
             },
-            Stage::After => Prompt {
-                title: "Save your capture before relaunching?",
-                message: "Axio Capture is now in the Applications folder. Relaunching from there \
-                          discards the capture you have just taken.\n\n\
-                          Choose Later to copy or save it first, then quit and open Axio Capture \
-                          from Applications."
-                    .into(),
-                proceed: "Discard and relaunch",
-            },
+            Stage::After => installed.discard_prompt(),
         }
     }
 
@@ -607,19 +605,29 @@ mod bundle {
 
         #[test]
         fn keeping_an_open_capture_leaves_the_installed_copy_alone() {
-            use crate::discard::{Outcome, guard};
+            use crate::discard::Outcome;
+            use crate::ending::{Task, install};
+            use crate::state::{AppState, Capture};
             let scratch = Scratch::new();
             let source = scratch.bundle("Downloads", "new");
             let target = scratch.bundle("Applications", "old");
+            let installed = Installed::Move { to: target.clone() };
+            let state = AppState::default();
+            *state.capture.lock().unwrap() = Some(Capture::new(vec![1]));
 
-            let outcome = guard(
-                || Some(1),
+            let outcome = install(
+                &state,
+                state.endings.claim(Task::Move).unwrap(),
+                || Ok::<_, String>(()),
                 |stage| {
-                    let prompt = discard_prompt(stage);
+                    let prompt = discard_prompt(stage, &installed);
                     assert!(prompt.message.contains("Choose Later to copy or save"));
                     false
                 },
-                || replace(&source, &target, copy_tree),
+                |()| {
+                    replace(&source, &target, copy_tree)?;
+                    Ok(installed.clone())
+                },
             );
 
             assert_eq!(outcome, Ok(Outcome::Declined));

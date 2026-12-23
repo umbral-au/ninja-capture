@@ -97,15 +97,17 @@ panel shows the exact path.
 macOS asks for Screen Recording permission the first time. The app checks
 before every capture; when the permission is missing it resets its own stale
 entry, triggers the system prompt, opens the Screen Recording pane, and once
-you flip the toggle it relaunches itself to apply the grant. If macOS offers
-Quit & Reopen, that does the same. If neither happens, quit Capture from its
-menu bar icon and open it again. The one thing macOS reserves for you is that
-toggle.
+you flip the toggle it relaunches itself to apply the grant. The one thing
+macOS reserves for you is that toggle.
 
-A relaunch discards the capture you have open. If there is one, Capture says
-so first and offers **Later**. Copy or save it, then start a capture to be
-asked again. If the app cannot check the permission, it asks without
-resetting the entry.
+Copy or save an open capture before you flip it, because relaunching or
+quitting discards it. Capture's own relaunch warns first and offers
+**Later**; start a capture to be asked again. Quit & Reopen from macOS and
+**Quit** in the tray menu do not warn. If macOS offers Quit & Reopen, that
+applies the grant too. If nothing relaunches Capture, quit it from its menu
+bar icon and open it again.
+
+If the app cannot check the permission, it asks without resetting the entry.
 
 ## Updates
 
@@ -121,6 +123,16 @@ before installing. **Later** is the default and installs nothing: copy or save
 the capture, then choose **Check for updates…** again. A capture stays current
 after you copy or save it, so expect the warning again and choose **Discard
 and update** then. Moving the app to `/Applications` gives the same warning.
+
+An update or a move waits for a region selection in progress and then asks
+about the new capture. The shortcut does nothing while the new version is
+being put in place. Only one update, move or relaunch runs at a time.
+
+If you open an image while an update is installing or the app is moving,
+Capture asks before it restarts. After **Later**, **Check for updates…**
+offers that restart and installs nothing again. So does the regular check.
+Quitting and opening Capture again also finishes an update; after a move,
+open the copy in Applications.
 
 On macOS the updater replaces whichever copy is running, so keep one: an app
 launched from a disk image, Downloads, or a build folder offers to move

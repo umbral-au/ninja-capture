@@ -3,6 +3,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use image::RgbaImage;
 
+use crate::ending::Endings;
+use crate::selection::Selection;
 use crate::settings::Settings;
 
 /// One monitor, frozen at the moment the hotkey fired.
@@ -65,8 +67,8 @@ pub enum FocusTarget {
 pub struct AppState {
     pub screens: Mutex<Vec<Screen>>,
     pub capture: Mutex<Option<Capture>>,
-    /// Set while overlays are up; a second hotkey press is ignored.
-    pub capturing: AtomicBool,
+    pub selection: Selection,
+    pub endings: Endings,
     /// Whether the editor was visible when the capture began, so a cancel
     /// can put it back.
     pub editor_was_visible: AtomicBool,
