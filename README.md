@@ -240,12 +240,13 @@ ever update again, so keep it somewhere durable.
 A local release build must be able to sign the updater artifacts too, and
 on macOS it should also code-sign the bundle with a real identity, because
 macOS ties the Screen Recording grant to the signature and an ad-hoc
-signature changes with every build:
+signature changes with every build. `UPDATER_KEY` is the path of the key
+file and `UPDATER_KEY_PASSWORD` its password, if it has one:
 
 ```bash
 APPLE_SIGNING_IDENTITY="Apple Development: Your Name (TEAMID)" \
-  TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/axio-capture.key)" \
-  TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" pnpm app:build
+  TAURI_SIGNING_PRIVATE_KEY="$(cat "$UPDATER_KEY")" \
+  TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$UPDATER_KEY_PASSWORD" pnpm app:build
 ```
 
 `security find-identity -v -p codesigning` lists the identities available.

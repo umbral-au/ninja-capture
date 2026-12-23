@@ -51,12 +51,13 @@ capture, `axio-capture --open shot.png` opens a file in the editor. That is
 also how to poke it from a terminal.
 
 Signed local release, which is the form that keeps the macOS Screen
-Recording grant across rebuilds:
+Recording grant across rebuilds. `UPDATER_KEY` is the path of the key file
+and `UPDATER_KEY_PASSWORD` its password, if it has one:
 
 ```bash
 APPLE_SIGNING_IDENTITY="Apple Development: Your Name (TEAMID)" \
-  TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/axio-capture.key)" \
-  TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" pnpm app:build
+  TAURI_SIGNING_PRIVATE_KEY="$(cat "$UPDATER_KEY")" \
+  TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$UPDATER_KEY_PASSWORD" pnpm app:build
 ```
 
 Install it with quit, `rm -rf "/Applications/Axio Capture.app"`, `cp -R` from

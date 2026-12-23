@@ -40,8 +40,8 @@ rendering and attachment export, but not screen selection, mixed-DPI, clipboard
 ownership after exit, Wayland portals or companion-app import.
 
 macOS 0.1.1 `.app`, updater `.app.tar.gz` and `.sig` artifacts were built using
-the existing Apple Development identity and the external updater key at
-`~/.tauri/axio-capture.key`. Key contents remain outside source and logs. No
+the existing Apple Development identity and the updater key, which is kept
+outside this repository. Key contents remain outside source and logs. No
 Developer ID identity was available; the build skipped notarization. These are
 local acceptance artifacts, not a completed public macOS release. The installed
 0.1.0 application and public updater feed were left unchanged.
