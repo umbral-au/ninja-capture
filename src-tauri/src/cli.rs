@@ -2,7 +2,8 @@
 //! (the single-instance plugin forwards those to the running process).
 //!
 //! `--capture` starts a region capture, `--open <image>` opens a file in the
-//! editor. Nothing else is recognised.
+//! editor. Nothing else is recognised here; `permission` answers its own
+//! private probe argument before the app starts.
 
 use std::path::{Path, PathBuf};
 

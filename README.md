@@ -1,6 +1,6 @@
 # Axio Capture
 
-[0.2.0 release notes](CHANGELOG.md#020-unreleased) · [0.1.1 release evidence](docs/change-set-2026-09-05.md#public-release-verification)
+Unreleased notes: [0.2.1](CHANGELOG.md#021-unreleased), [0.2.0](CHANGELOG.md#020-unreleased) · [0.1.1 release evidence](docs/change-set-2026-09-05.md#public-release-verification)
 
 Region screenshots with an annotation editor, for macOS, Windows and Linux.
 Press the hotkey, drag a rectangle, draw on it, copy or save. Capture is
@@ -14,8 +14,10 @@ later milestones, not missing pieces of this one.
 
 ## Status
 
-**0.2.0 is in preparation.** This source includes Redact, editable drafts
-and automatic preview resizing across displays.
+**This source is version 0.2.1. Neither 0.2.0 nor 0.2.1 is released.** It
+has the 0.2.0 changes (Redact, editable drafts and automatic preview
+resizing across displays) and the 0.2.1 macOS fixes to moving, updating and
+Screen Recording permission.
 
 [Download 0.1.1](https://github.com/umbral-au/ninja-capture/releases/tag/v0.1.1)
 for macOS, Windows or Linux. The published Mac disk images for Apple
@@ -95,8 +97,15 @@ panel shows the exact path.
 macOS asks for Screen Recording permission the first time. The app checks
 before every capture; when the permission is missing it resets its own stale
 entry, triggers the system prompt, opens the Screen Recording pane, and once
-you flip the toggle it relaunches itself to apply the grant. The one thing
-macOS reserves for you is that toggle.
+you flip the toggle it relaunches itself to apply the grant. If macOS offers
+Quit & Reopen, that does the same. If neither happens, quit Capture from its
+menu bar icon and open it again. The one thing macOS reserves for you is that
+toggle.
+
+A relaunch discards the capture you have open. If there is one, Capture says
+so first and offers **Later**. Copy or save it, then start a capture to be
+asked again. If the app cannot check the permission, it asks without
+resetting the entry.
 
 ## Updates
 
@@ -108,14 +117,21 @@ the public key in `src-tauri/tauri.conf.json` before it is installed.
 
 On macOS the updater replaces whichever copy is running, so keep one: an app
 launched from a disk image, Downloads, or a build folder offers to move
-itself into `/Applications`, replacing the copy there.
+itself into `/Applications`, replacing the copy there. The old copy is put
+back if that fails. If it cannot be, the message says where it is and how to
+recover it.
+
+macOS can run a downloaded app from a temporary read-only location until you
+move it in Finder, and the app's own move does not change that. Such a copy
+cannot update itself. When a new version exists, Capture asks you to download
+it, quit, and drag it to Applications in Finder.
 
 ### Releasing
 
 1. Match the version in `package.json`, `src-tauri/tauri.conf.json`,
    `src-tauri/Cargo.toml` and the app entry in `src-tauri/Cargo.lock`.
    Put the version's notes first in `CHANGELOG.md`. Run
-   `python3 scripts/check-release.py v0.2.0` for this candidate.
+   `python3 scripts/check-release.py v0.2.1` for this source.
 2. After the source checks pass and packaging is approved, push only
    the corresponding version tag. The [release workflow](.github/workflows/release.yml)
    builds for both Mac architectures, Windows and Linux. It creates a

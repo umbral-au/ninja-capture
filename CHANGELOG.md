@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.2.1 (unreleased)
+
+- macOS: Move to Applications no longer removes the installed copy when
+  the move fails. The new copy is completed first and then swapped in. A
+  copy that macOS runs from a quarantine location is recognised as
+  installed and is not offered the move. If the previous copy cannot be put
+  back, the message says where it is and how to recover it.
+- macOS: a copy that macOS runs from a quarantine location cannot update
+  itself. Capture now says so and explains how to reinstall in Finder. It
+  no longer offers an update that would fail.
+- macOS: after you turn on Screen Recording, Capture now notices and
+  relaunches. Earlier versions kept waiting, and the next capture could
+  reset the permission you had just given. The prompt also says how to
+  restart by hand.
+- macOS: if you have a capture open, the relaunch warns that it will be
+  discarded and offers Later.
+- macOS: when Capture cannot check the Screen Recording permission, it asks
+  without resetting a permission you may already have given.
+
 ## 0.2.0 (unreleased)
 
 - Cover sensitive details with Redact (D). The solid mask replaces the
