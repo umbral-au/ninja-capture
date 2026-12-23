@@ -35,6 +35,15 @@ for the scope of previous checks.
 | Open an image in the editor | `axio-capture --open shot.png`, or drop a file on the editor |
 | Settings, updates, captures folder | The tray menu |
 
+Capture has no window of its own. The first time you start it, the editor
+opens and says how to capture; after that it starts in the background. On
+Windows and Linux, if another program holds the capture shortcut, Capture
+says so and offers Settings. macOS lets several apps share a shortcut.
+
+**Linux on Wayland:** the capture shortcut does not work there. In your
+system's keyboard settings, add a shortcut that runs `axio-capture`, or the
+full path of the AppImage.
+
 The editor has arrows, lines, rectangles, ellipses, freehand pen, highlighter,
 text, numbered steps and Blur (pixelation). Keys `A L R E P H T N B` pick
 these tools in order. Hold `Shift` to constrain a shape. `Ctrl/⌘+Z` undoes,

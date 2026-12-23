@@ -11,12 +11,13 @@ use tauri::AppHandle;
 
 use crate::overlay;
 
+/// Whether the arguments asked for anything.
 pub fn handle(
     app: &AppHandle,
     args: impl Iterator<Item = String>,
     cwd: Option<&Path>,
     second_launch: bool,
-) {
+) -> bool {
     let args: Vec<String> = args.collect();
     let mut iter = args.iter();
     let mut acted = false;
@@ -43,4 +44,5 @@ pub fn handle(
     if second_launch && !acted {
         overlay::begin_capture(app.clone());
     }
+    acted
 }

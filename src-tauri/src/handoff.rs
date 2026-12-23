@@ -1,10 +1,7 @@
 //! Portable attachment: only the final annotated PNG and explicit metadata.
 use anyhow::{Result, ensure};
 use sha2::{Digest, Sha256};
-use std::{
-    io::Write,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 pub fn export(png: &[u8], directory: &Path) -> Result<PathBuf> {
     ensure!(
@@ -17,15 +14,8 @@ pub fn export(png: &[u8], directory: &Path) -> Result<PathBuf> {
     std::fs::create_dir_all(directory)?;
     let file = format!("{digest}.png");
     let path = directory.join(&file);
-    match std::fs::OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .open(&path)
-    {
-        Ok(mut output) => {
-            output.write_all(png)?;
-            output.sync_all()?;
-        }
+    match crate::disk::create(&path, png) {
+        Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             ensure!(
                 std::fs::read(&path)? == png,
@@ -38,15 +28,8 @@ pub fn export(png: &[u8], directory: &Path) -> Result<PathBuf> {
     let value = serde_json::json!({"schema_version": 1, "media_type": "image/png", "file": file,
         "sha256": digest, "width": width, "height": height});
     let bytes = serde_json::to_vec_pretty(&value)?;
-    match std::fs::OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .open(&manifest)
-    {
-        Ok(mut output) => {
-            output.write_all(&bytes)?;
-            output.sync_all()?;
-        }
+    match crate::disk::create(&manifest, &bytes) {
+        Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             ensure!(
                 std::fs::read(&manifest)? == bytes,

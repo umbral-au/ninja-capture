@@ -235,7 +235,23 @@ pub fn save(app: &AppHandle, settings: &Settings) -> Result<()> {
             .with_context(|| format!("creating {}", parent.display()))?;
     }
     let json = serde_json::to_vec_pretty(settings)?;
-    std::fs::write(&path, json).with_context(|| format!("writing {}", path.display()))
+    crate::disk::replace(&path, &json).with_context(|| format!("writing {}", path.display()))
+}
+
+/// Whether the app has never run here. Someone who changed nothing in an older
+/// version counts as well, once.
+pub fn is_first_start(app: &AppHandle) -> bool {
+    path(app).is_ok_and(|path| !path.exists())
+}
+
+/// An empty object reads as all defaults, so later defaults still apply. A
+/// file that is there by now holds what the user chose, and stays.
+pub fn mark_started(app: &AppHandle) {
+    let Ok(path) = path(app) else { return };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = crate::disk::create(&path, b"{}");
 }
 
 #[cfg(test)]

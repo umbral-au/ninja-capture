@@ -7,6 +7,8 @@ export interface AppInfo {
   save_dir: string;
   default_save_dir: string;
   settings_path: string;
+  /** The command to bind in the desktop's settings, where the shortcut cannot work. */
+  wayland_command: string | null;
 }
 
 export type AfterCapture = "edit" | "copy" | "save" | "copy-save";

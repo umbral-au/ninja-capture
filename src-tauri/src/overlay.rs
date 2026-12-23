@@ -50,9 +50,7 @@ pub fn begin_capture(app: AppHandle) {
                 state.selection.end();
                 restore_focus(&app);
                 app.dialog()
-                    .message(format!(
-                        "{error:#}\n\nOn macOS, allow Axio Capture under System Settings → Privacy & Security → Screen Recording."
-                    ))
+                    .message(format!("{error:#}\n\n{}", capture::REFUSED))
                     .title("Capture failed")
                     .kind(MessageDialogKind::Error)
                     .blocking_show();

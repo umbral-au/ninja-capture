@@ -232,6 +232,51 @@ window size. A 1280 × 640 image in a 1100 × 604 stage should occupy
 PNGs pixel for pixel. Repeat with unfinished text and check that it
 stays editable at the same image coordinates.
 
+**First start check, not run yet.** Unit tests cover the decisions and the
+texts, and saving was tried on a full disk image on macOS. The rest needs a
+fresh account or virtual machine, with no permission or setting left behind.
+
+On every system:
+
+1. Start Capture for the first time. The editor opens and says how to
+   capture. Close it and capture with the shortcut. The next start shows
+   nothing.
+2. Fill the disk. **Save**, **Save as…** over an old picture and **Export
+   attachment** say there is no space, and the old picture still opens. Free
+   some space: all three work without a new capture.
+3. Put a second display left of or above the first, with another scale. The
+   frozen screen fits each one exactly and a region from each is sharp. Unplug
+   one during a selection: `Esc` still ends it and the next capture works.
+
+Windows, and Linux on X11:
+
+4. Let another program hold the shortcut, then start Capture. It starts and
+   says so. **Open Settings** works, a new shortcut works at once and the next
+   start is quiet. macOS lets several apps share a shortcut, so there both
+   react and no message appears.
+
+macOS:
+
+5. Capture without the permission and choose **Not now**. The next capture
+   asks again. Turn it on within five minutes: Capture relaunches by itself.
+   Repeat and turn it on later than that: the next capture relaunches. Then
+   check that a capture shows windows and not only the wallpaper.
+6. Open the app from Downloads. The offer to move it comes before the first
+   window, and that window opens once from the moved copy.
+7. With no window open, open Capture again in Finder. The editor opens.
+
+Windows:
+
+8. Capture while Windows asks for administrator permission. Capture says why
+   it could not and works again afterwards.
+
+Linux:
+
+9. On GNOME and KDE with Wayland, bind the command the first window names and
+   capture with it. Refuse the desktop's question about screenshots: Capture
+   says what to do. Allow it: the next capture works.
+10. On a desktop without tray icons, start Capture a second time. It captures.
+
 ### Historical release checks
 
 Proven on the owner's Apple Silicon Mac: capture, overlay placement,
@@ -252,7 +297,7 @@ Later keeps the new capture. Close an overlay with Alt+F4 on Windows and take
 another capture.
 
 Not run anywhere: the Windows and Linux installers. Wayland is the least
-certain (portal capture, GlobalShortcuts portal for the hotkey).
+certain (portal capture, and no capture shortcut).
 
 Proven September 5: an isolated 0.1.0 fixture accepted a signed localhost update
 to 0.1.1 and rejected a tampered archive. The final Apple Silicon candidate is

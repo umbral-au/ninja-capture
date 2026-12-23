@@ -9,7 +9,7 @@ use tauri_plugin_dialog::DialogExt;
 
 use crate::settings::{AfterCapture, Settings};
 use crate::state::{AppState, Capture};
-use crate::{capture, export, hotkey, naming, overlay, settings};
+use crate::{capture, export, hotkey, naming, overlay, settings, start};
 
 #[derive(Serialize)]
 pub struct AppInfo {
@@ -18,6 +18,8 @@ pub struct AppInfo {
     pub save_dir: String,
     pub default_save_dir: String,
     pub settings_path: String,
+    /// Set where the shortcut cannot work; see `start::wayland_command`.
+    pub wayland_command: Option<String>,
 }
 
 #[tauri::command]
@@ -31,6 +33,7 @@ pub fn app_info(app: AppHandle, state: State<'_, AppState>) -> AppInfo {
         settings_path: settings::path(&app)
             .map(|p| p.display().to_string())
             .unwrap_or_default(),
+        wayland_command: start::wayland_command(),
     }
 }
 

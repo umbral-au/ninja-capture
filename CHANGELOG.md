@@ -2,6 +2,18 @@
 
 ## 0.2.1 (unreleased)
 
+- Windows and Linux: Capture starts when other programs already use its
+  shortcut and the default one. Earlier versions quit without a message.
+  Capture now says so, offers Settings and can be used from the tray until
+  you choose another shortcut.
+- The first time you start Capture, a window says how to take a capture. On
+  Linux with Wayland, where the shortcut does not work, it names the command
+  to add to your system's keyboard settings.
+- macOS: opening Capture again while it runs shows the editor. Without a
+  capture, nothing happened before.
+- A display that cannot be read no longer stops captures on the others.
+- A full disk no longer damages the file you chose to replace with **Save
+  as…**, and exporting an attachment works again once there is space.
 - macOS: Move to Applications no longer removes the installed copy when
   the move fails. The new copy is completed first and then swapped in. A
   copy that macOS runs from a quarantine location is recognised as

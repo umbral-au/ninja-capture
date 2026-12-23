@@ -9,6 +9,7 @@ mod capture;
 mod cli;
 mod commands;
 mod discard;
+mod disk;
 mod ending;
 mod export;
 mod handoff;
@@ -19,6 +20,7 @@ mod overlay;
 mod permission;
 mod selection;
 mod settings;
+mod start;
 mod state;
 mod tray;
 mod updater;
@@ -55,11 +57,12 @@ pub fn run() {
         .manage(state::AppState::default())
         .setup(|app| {
             let handle = app.handle().clone();
+            let first_start = settings::is_first_start(&handle);
             let loaded = settings::load(&handle);
-            if let Err(error) = hotkey::register(&handle, &loaded.shortcut) {
-                eprintln!("axio-capture: {error}; falling back to {CAPTURE_SHORTCUT}");
-                hotkey::register(&handle, CAPTURE_SHORTCUT)?;
-            }
+            // An error returned from here would end the app without a word.
+            let problem = start::shortcut(&loaded.shortcut, |shortcut| {
+                hotkey::register(&handle, shortcut)
+            });
             // The initial policy must be set on `App` before the loop runs:
             // tao applies it in applicationDidFinishLaunching, after this.
             #[cfg(target_os = "macos")]
@@ -70,10 +73,16 @@ pub fn run() {
                 .lock()
                 .expect("settings lock") = loaded;
             tray::install(&handle)?;
-            cli::handle(&handle, std::env::args().skip(1), None, false);
+            let acted = cli::handle(&handle, std::env::args().skip(1), None, false);
             let startup = handle.clone();
             std::thread::spawn(move || {
                 install::offer_move_to_applications(&startup);
+                if first_start && !acted {
+                    start::welcome(&startup);
+                }
+                if let Some(problem) = problem {
+                    start::explain(&startup, problem);
+                }
                 updater::schedule(startup);
             });
             Ok(())
@@ -107,11 +116,9 @@ pub fn run() {
             }
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = &event {
-                let state = app.state::<state::AppState>();
-                if !state.selection.active()
-                    && (app.get_webview_window(overlay::EDITOR_LABEL).is_some()
-                        || state.capture.lock().is_ok_and(|capture| capture.is_some()))
-                {
+                // Without a capture the editor says how to take one, which is
+                // what someone who cannot find the menu bar icon needs.
+                if !app.state::<state::AppState>().selection.active() {
                     overlay::show_editor(app);
                 }
             }

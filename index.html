@@ -135,7 +135,9 @@
     <main id="stage">
       <div id="empty">
         <p>No capture yet.</p>
-        <p class="hint">Press <kbd id="shortcut">…</kbd> or use the tray icon to capture a region.</p>
+        <p class="hint" id="shortcut-hint">Press <kbd id="shortcut">…</kbd> or use the <span id="tray-name">tray icon</span> to capture a region.</p>
+        <p class="hint" id="wayland-hint" hidden>Use the tray icon or choose New to capture a region. Wayland does not pass the capture shortcut on to apps. To have one, add a shortcut in your system's keyboard settings that runs <kbd id="wayland-command"></kbd></p>
+        <p class="hint">Axio Capture keeps running when you close this window.</p>
       </div>
       <div id="canvas-wrap" hidden>
         <canvas id="canvas"></canvas>

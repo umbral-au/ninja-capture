@@ -955,6 +955,7 @@ function applyShortcutHint(shortcut: string): void {
   $("shortcut").textContent = mac
     ? shortcut.replace("CmdOrCtrl", "⌘").replace("Shift", "⇧").replace(/\+/g, "")
     : shortcut.replace("CmdOrCtrl", "Ctrl");
+  if (mac) $("tray-name").textContent = "menu bar icon";
 }
 
 async function main(): Promise<void> {
@@ -972,6 +973,9 @@ async function main(): Promise<void> {
     widthInput.value = String(strokeWidth);
     const info = await appInfo();
     applyShortcutHint(info.shortcut);
+    $("shortcut-hint").hidden = info.wayland_command !== null;
+    $("wayland-hint").hidden = info.wayland_command === null;
+    $("wayland-command").textContent = info.wayland_command;
     $("settings-path").textContent = `Stored at ${info.settings_path}`;
     field<HTMLInputElement>("save_dir").placeholder = info.default_save_dir;
     await fillTokenList();

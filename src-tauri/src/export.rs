@@ -1,4 +1,3 @@
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -66,24 +65,13 @@ pub fn save_new(
             std::fs::create_dir_all(parent)
                 .with_context(|| format!("creating {}", parent.display()))?;
         }
-        let mut file = match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+        match crate::disk::create(&path, png) {
+            Ok(()) => return Ok(path),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(error) => {
-                return Err(error).with_context(|| format!("creating {}", path.display()));
+                return Err(error).with_context(|| format!("writing {}", path.display()));
             }
-        };
-        if let Err(error) = file.write_all(png).and_then(|()| file.sync_all()) {
-            drop(file);
-            // The name is ours; leave no half-written capture behind.
-            let _ = std::fs::remove_file(&path);
-            return Err(error).with_context(|| format!("writing {}", path.display()));
         }
-        return Ok(path);
     }
     bail!("every numbered name for this pattern is taken")
 }
@@ -95,7 +83,7 @@ pub fn save(png: &[u8], path: &Path) -> Result<()> {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("creating {}", parent.display()))?;
     }
-    std::fs::write(path, png).with_context(|| format!("writing {}", path.display()))
+    crate::disk::replace(path, png).with_context(|| format!("writing {}", path.display()))
 }
 
 /// Put the PNG on the clipboard as an image.
