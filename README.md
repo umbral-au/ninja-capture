@@ -41,8 +41,8 @@ Windows and Linux, if another program holds the capture shortcut, Capture
 says so and offers Settings. macOS lets several apps share a shortcut.
 
 **Linux on Wayland:** the capture shortcut does not work there. In your
-system's keyboard settings, add a shortcut that runs `axio-capture`, or the
-full path of the AppImage.
+system's keyboard settings, add a shortcut that runs `axio-capture --capture`.
+For the AppImage, use its full path followed by `--capture`.
 
 The editor has arrows, lines, rectangles, ellipses, freehand pen, highlighter,
 text, numbered steps and Blur (pixelation). Keys `A L R E P H T N B` pick

@@ -264,18 +264,22 @@ macOS:
 6. Open the app from Downloads. The offer to move it comes before the first
    window, and that window opens once from the moved copy.
 7. With no window open, open Capture again in Finder. The editor opens.
+8. Save to an SMB share with **Save as…**, over an old file too, and with
+   Auto-Save.
 
 Windows:
 
-8. Capture while Windows asks for administrator permission. Capture says why
+9. Capture while Windows asks for administrator permission. Capture says why
    it could not and works again afterwards.
 
 Linux:
 
-9. On GNOME and KDE with Wayland, bind the command the first window names and
-   capture with it. Refuse the desktop's question about screenshots: Capture
-   says what to do. Allow it: the next capture works.
-10. On a desktop without tray icons, start Capture a second time. It captures.
+10. On GNOME and KDE with Wayland, bind the command the first window names. Quit
+    Capture and press the shortcut: it starts and captures. Press it again: it
+    captures again. Do the same with the AppImage. Refuse the desktop's question
+    about screenshots: it asks once, also with two displays, and Capture says
+    what to do. Allow it: the next capture works.
+11. On a desktop without tray icons, start Capture a second time. It captures.
 
 ### Historical release checks
 

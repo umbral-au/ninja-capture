@@ -49,10 +49,13 @@ fn readable(shortcut: &str) -> String {
 /// shortcut cannot work. The shortcut library only knows X11: on Wayland it
 /// reports success, and the desktop never passes the keys on.
 pub fn wayland_command() -> Option<String> {
+    on_wayland().then(|| command(&std::env::var("APPIMAGE").unwrap_or_default()))
+}
+
+pub fn on_wayland() -> bool {
     let variable = |name| std::env::var(name).unwrap_or_default();
-    (cfg!(target_os = "linux")
-        && is_wayland(&variable("XDG_SESSION_TYPE"), &variable("WAYLAND_DISPLAY")))
-    .then(|| command(&variable("APPIMAGE")))
+    cfg!(target_os = "linux")
+        && is_wayland(&variable("XDG_SESSION_TYPE"), &variable("WAYLAND_DISPLAY"))
 }
 
 /// The same test as `xcap`, which takes the screenshot.
@@ -60,13 +63,15 @@ fn is_wayland(session: &str, display: &str) -> bool {
     session == "wayland" || display.to_lowercase().contains("wayland")
 }
 
-/// An AppImage is not on the path, so it has to be named in full.
-fn command(app_image: &str) -> String {
-    if app_image.is_empty() {
+/// An AppImage is not on the path, so it has to be named in full. The argument
+/// makes the first press capture as well, when it has to start the app.
+pub fn command(app_image: &str) -> String {
+    let program = if app_image.is_empty() {
         "axio-capture".into()
     } else {
         format!("'{}'", app_image.replace('\'', r"'\''"))
-    }
+    };
+    format!("{program} --capture")
 }
 
 /// Show the editor's empty page, which says how to capture, the first time.
@@ -165,10 +170,10 @@ mod tests {
 
     #[test]
     fn an_app_image_is_named_in_full_and_quoted() {
-        assert_eq!(command(""), "axio-capture");
+        assert_eq!(command(""), "axio-capture --capture");
         assert_eq!(
             command("/apps/Kim's tools/Axio.AppImage"),
-            r"'/apps/Kim'\''s tools/Axio.AppImage'"
+            r"'/apps/Kim'\''s tools/Axio.AppImage' --capture"
         );
     }
 }

@@ -41,6 +41,41 @@ fn autostart_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
     builder.build()
 }
 
+/// Returns nothing on purpose. Tauri ends the app when setup returns an error,
+/// and in 0.1.1 a shortcut that another program held did that without a word.
+fn set_up(app: &mut tauri::App) {
+    let handle = app.handle().clone();
+    let first_start = settings::is_first_start(&handle);
+    let loaded = settings::load(&handle);
+    let problem = start::shortcut(&loaded.shortcut, |shortcut| {
+        hotkey::register(&handle, shortcut)
+    });
+    // The initial policy must be set on `App` before the loop runs:
+    // tao applies it in applicationDidFinishLaunching, after this.
+    #[cfg(target_os = "macos")]
+    app.set_activation_policy(settings::initial_activation_policy(&loaded));
+    settings::apply_system(&handle, &loaded);
+    *app.state::<state::AppState>()
+        .settings
+        .lock()
+        .expect("settings lock") = loaded;
+    // Without its icon the app would run with nothing to see.
+    let tray =
+        tray::install(&handle).inspect_err(|error| eprintln!("axio-capture: tray icon: {error}"));
+    let acted = cli::handle(&handle, std::env::args().skip(1), None, false);
+    let startup = handle.clone();
+    std::thread::spawn(move || {
+        install::offer_move_to_applications(&startup);
+        if (first_start || tray.is_err()) && !acted {
+            start::welcome(&startup);
+        }
+        if let Some(problem) = problem {
+            start::explain(&startup, problem);
+        }
+        updater::schedule(startup);
+    });
+}
+
 pub fn run() {
     permission::answer_probe();
     tauri::Builder::default()
@@ -56,35 +91,7 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(state::AppState::default())
         .setup(|app| {
-            let handle = app.handle().clone();
-            let first_start = settings::is_first_start(&handle);
-            let loaded = settings::load(&handle);
-            // An error returned from here would end the app without a word.
-            let problem = start::shortcut(&loaded.shortcut, |shortcut| {
-                hotkey::register(&handle, shortcut)
-            });
-            // The initial policy must be set on `App` before the loop runs:
-            // tao applies it in applicationDidFinishLaunching, after this.
-            #[cfg(target_os = "macos")]
-            app.set_activation_policy(settings::initial_activation_policy(&loaded));
-            settings::apply_system(&handle, &loaded);
-            *app.state::<state::AppState>()
-                .settings
-                .lock()
-                .expect("settings lock") = loaded;
-            tray::install(&handle)?;
-            let acted = cli::handle(&handle, std::env::args().skip(1), None, false);
-            let startup = handle.clone();
-            std::thread::spawn(move || {
-                install::offer_move_to_applications(&startup);
-                if first_start && !acted {
-                    start::welcome(&startup);
-                }
-                if let Some(problem) = problem {
-                    start::explain(&startup, problem);
-                }
-                updater::schedule(startup);
-            });
+            set_up(app);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -125,4 +132,13 @@ pub fn run() {
             #[cfg(not(target_os = "macos"))]
             let _ = app;
         });
+}
+
+#[cfg(test)]
+mod tests {
+    /// Does not compile once setup can fail again.
+    #[test]
+    fn nothing_that_goes_wrong_in_setup_can_end_the_app() {
+        let _: fn(&mut tauri::App) = super::set_up;
+    }
 }

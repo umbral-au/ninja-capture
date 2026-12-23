@@ -1,7 +1,7 @@
 //! User settings, one JSON file in the platform config directory.
 //! Every field has a default so an older file keeps loading.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -213,10 +213,11 @@ pub fn path(app: &AppHandle) -> Result<PathBuf> {
 /// Load the file, or defaults when it is missing. A corrupt file is reported
 /// and replaced by defaults rather than blocking startup.
 pub fn load(app: &AppHandle) -> Settings {
-    let Ok(path) = path(app) else {
-        return Settings::default();
-    };
-    match std::fs::read(&path) {
+    path(app).map_or_else(|_| Settings::default(), |path| read(&path))
+}
+
+fn read(path: &Path) -> Settings {
+    match std::fs::read(path) {
         Ok(bytes) => match serde_json::from_slice::<Settings>(&bytes) {
             Ok(settings) => settings,
             Err(error) => {
@@ -241,17 +242,26 @@ pub fn save(app: &AppHandle, settings: &Settings) -> Result<()> {
 /// Whether the app has never run here. Someone who changed nothing in an older
 /// version counts as well, once.
 pub fn is_first_start(app: &AppHandle) -> bool {
-    path(app).is_ok_and(|path| !path.exists())
+    path(app).is_ok_and(|path| is_new(&path))
+}
+
+fn is_new(path: &Path) -> bool {
+    !path.exists()
 }
 
 /// An empty object reads as all defaults, so later defaults still apply. A
 /// file that is there by now holds what the user chose, and stays.
 pub fn mark_started(app: &AppHandle) {
-    let Ok(path) = path(app) else { return };
+    if let Ok(path) = path(app) {
+        mark(&path);
+    }
+}
+
+fn mark(path: &Path) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let _ = crate::disk::create(&path, b"{}");
+    let _ = crate::disk::create(path, b"{}");
 }
 
 #[cfg(test)]
@@ -262,6 +272,21 @@ mod tests {
     fn an_empty_file_is_all_defaults() {
         let parsed: Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(parsed, Settings::default());
+    }
+
+    #[test]
+    fn only_the_first_start_welcomes_and_it_keeps_what_was_chosen() {
+        let name = format!("axio-settings-{}", crate::naming::random_suffix());
+        let folder = std::env::temp_dir().join(name);
+        let path = folder.join("new folder/settings.json");
+        assert!(is_new(&path));
+        mark(&path);
+        assert!(!is_new(&path), "the next start would welcome again");
+        assert_eq!(read(&path), Settings::default());
+        std::fs::write(&path, r#"{"shortcut": "Alt+F9"}"#).unwrap();
+        mark(&path);
+        assert_eq!(read(&path).shortcut, "Alt+F9");
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

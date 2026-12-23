@@ -50,7 +50,7 @@ test.each([
 });
 
 test("on Wayland it names the command instead of a shortcut that does nothing", async () => {
-  await open("Linux x86_64", "axio-capture");
-  expect(shown()).toContain("runs axio-capture");
+  await open("Linux x86_64", "axio-capture --capture");
+  expect(shown()).toContain("runs axio-capture --capture");
   expect(shown()).not.toContain("Ctrl+Shift+2");
 });
