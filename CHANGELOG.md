@@ -14,6 +14,8 @@
 - A display that cannot be read no longer stops captures on the others.
 - A full disk no longer damages the file you chose to replace with **Save
   as…**, and exporting an attachment works again once there is space.
+- macOS: saving to a network drive that cannot confirm a finished write no
+  longer fails.
 - macOS: Move to Applications no longer removes the installed copy when
   the move fails. The new copy is completed first and then swapped in. A
   copy that macOS runs from a quarantine location is recognised as
