@@ -33,13 +33,19 @@ for the scope of previous checks.
 | Capture a region | `Ctrl+Shift+2` (`⌘⇧2` on macOS), the tray icon, or run `axio-capture` again |
 | Cancel a capture | `Esc` or right-click |
 | Open an image in the editor | `axio-capture --open shot.png`, or drop a file on the editor |
+| Open the shelf | **Open shelf** in the tray menu, or `axio-capture --shelf` |
 | Settings, updates, captures folder | The tray menu |
 
-The editor has arrows, lines, rectangles, ellipses, freehand pen, highlighter,
-text, numbered steps and Blur (pixelation). Keys `A L R E P H T N B` pick
+The editor opens beside the area you captured. It has arrows, lines,
+rectangles, ellipses, freehand pen, highlighter, text, numbered steps and Blur
+(pixelation). The less common tools are under **More**. Keys `A L R E P H T N B` pick
 these tools in order. Hold `Shift` to constrain a shape. `Ctrl/⌘+Z` undoes,
 `Ctrl/⌘+C` copies the image and `Ctrl/⌘+S` saves a PNG to the save folder.
 `Ctrl/⌘+Shift+S` picks a location.
+
+To mark without a pointer, choose a tool and press `Return` on the picture.
+The arrow keys move the mark, `Shift` with them resizes it and `Alt` moves one
+pixel at a time. `Return` places it and `Esc` cancels it.
 
 **Redact (D) · unreleased.** Set **After a capture** to **Open the editor**
 before capturing sensitive content. The other modes can copy or save the
@@ -49,15 +55,27 @@ wait for you to finish drawing and issue a fresh command. `Esc` cancels
 the current mark.
 
 Redact replaces the covered pixels in the exported image. Blur samples the
-image to create a mosaic.
+image to create a mosaic. Before a picture leaves, Capture checks that every
+cover is solid in it, and otherwise refuses and keeps your marks. A copy or
+file made before you added a cover still shows what was there, and the editor
+says so.
 
-**Resume a draft · unreleased.** Choose **Open editor** in the tray to
-continue editing after closing the window, including after Copy or Save
-closes it automatically. Capture keeps the original image, annotations
-and undo history in memory. Undo can reveal the original pixels in the
-editor. Only the flattened image goes to the clipboard or exported file.
-Taking another capture, opening another image or quitting clears the
-previous draft. Cancelling a selection keeps it.
+**Shelf · unreleased.** Every capture goes on the shelf with its marks and
+undo history, so you can take several and finish them later. **Keep** or
+closing the editor leaves it there. On the shelf, the arrow keys move between
+captures, `Ctrl/⌘+C` copies, `S` saves, `E` opens the editor, `P` pins and
+`Delete` removes. **Open editor** in the tray returns to the latest one.
+
+- It holds 12 captures or 256 MB, whichever comes first.
+- A capture you have copied, saved or closed without marking leaves after 8
+  hours, or sooner when a new one needs the room.
+- A capture you marked or kept, and have not copied or saved, never makes way
+  for another. When there is no room, Capture says so before it freezes the
+  screen.
+- A pinned capture stays until you remove it or quit.
+- It is only in memory. Quitting, a crash or a restart empties it, and the
+  originals are never written to disk. Undo can reveal the original pixels in
+  the editor, but the shelf shows and hands out only finished pictures.
 
 ## Settings
 
@@ -100,10 +118,10 @@ entry, triggers the system prompt, opens the Screen Recording pane, and once
 you flip the toggle it relaunches itself to apply the grant. The one thing
 macOS reserves for you is that toggle.
 
-Copy or save an open capture before you flip it, because relaunching or
-quitting discards it. Capture's own relaunch warns first and offers
-**Later**; start a capture to be asked again. Quit & Reopen from macOS and
-**Quit** in the tray menu do not warn. If macOS offers Quit & Reopen, that
+Copy or save your captures before you flip it, because relaunching or
+quitting empties the shelf. Capture's own relaunch and **Quit** warn first;
+after **Later**, start a capture to be asked again. Quit & Reopen from macOS
+and logging out do not warn. If macOS offers Quit & Reopen, that
 applies the grant too. If nothing relaunches Capture, quit it from its menu
 bar icon and open it again.
 
@@ -117,12 +135,11 @@ for updates…** in the tray menu does it on demand, and the automatic check can
 be turned off in settings. Every update artifact is signature-checked against
 the public key in `src-tauri/tauri.conf.json` before it is installed.
 
-Updating restarts the app, which discards the current capture. After the
-download, Capture checks whether it is holding one and, if so, warns you
-before installing. **Later** is the default and installs nothing: copy or save
-the capture, then choose **Check for updates…** again. A capture stays current
-after you copy or save it, so expect the warning again and choose **Discard
-and update** then. Moving the app to `/Applications` gives the same warning.
+Updating restarts the app, which empties the shelf. After the download,
+Capture checks for captures you have not copied or saved, or that you pinned,
+and warns you before installing. **Later** is the default and installs
+nothing: copy or save them, then choose **Check for updates…** again. Moving
+the app to `/Applications` gives the same warning.
 
 An update or a move waits for a region selection in progress and then asks
 about the new capture. The shortcut does nothing while the new version is

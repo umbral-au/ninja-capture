@@ -8,7 +8,9 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindo
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 use crate::capture;
-use crate::state::{AppState, Capture, FocusTarget, ScreenGeometry};
+use crate::placement::{EDITOR_MAX, EDITOR_MIN, Frame};
+use crate::state::{AppState, FocusTarget, ScreenGeometry};
+use crate::{shelf, shelf_window};
 
 pub const EDITOR_LABEL: &str = "editor";
 const OVERLAY_PREFIX: &str = "overlay-";
@@ -29,11 +31,15 @@ pub fn begin_capture(app: AppHandle) {
             return;
         }
 
-        // The editor must not appear in its own screenshot.
-        let editor_visible = app
-            .get_webview_window(EDITOR_LABEL)
-            .and_then(|w| w.is_visible().ok())
-            .unwrap_or(false);
+        // Say so before the screen freezes, while nothing is lost yet.
+        if !state.shelf().has_room(shelf::now()) {
+            state.selection.end();
+            explain_full(&app);
+            return;
+        }
+
+        // Capture's own windows must not appear in its screenshots.
+        let editor_visible = editor_visible(&app);
         state
             .editor_was_visible
             .store(editor_visible, Ordering::SeqCst);
@@ -41,6 +47,8 @@ pub fn begin_capture(app: AppHandle) {
             if let Some(editor) = app.get_webview_window(EDITOR_LABEL) {
                 let _ = editor.hide();
             }
+        }
+        if shelf_window::close(&app) || editor_visible {
             std::thread::sleep(Duration::from_millis(250));
         }
 
@@ -88,6 +96,31 @@ pub fn begin_capture(app: AppHandle) {
     });
 }
 
+fn explain_full(app: &AppHandle) {
+    shelf_window::show(app);
+    app.dialog()
+        .message(shelf::FULL)
+        .title("No room for another capture")
+        .kind(MessageDialogKind::Warning)
+        .show(|_| {});
+}
+
+/// A monitor in the logical units the window builder takes.
+pub fn logical(geometry: ScreenGeometry) -> Frame {
+    // xcap already reports macOS monitors in points.
+    let scale = if cfg!(target_os = "macos") {
+        1.0
+    } else {
+        f64::from(geometry.scale_factor.max(0.01))
+    };
+    Frame {
+        x: f64::from(geometry.x) / scale,
+        y: f64::from(geometry.y) / scale,
+        width: f64::from(geometry.width) / scale,
+        height: f64::from(geometry.height) / scale,
+    }
+}
+
 fn open_overlay(app: &AppHandle, geometry: ScreenGeometry) -> tauri::Result<()> {
     let label = format!("{OVERLAY_PREFIX}{}", geometry.index);
     let url = WebviewUrl::App(format!("overlay.html?monitor={}", geometry.index).into());
@@ -96,23 +129,7 @@ fn open_overlay(app: &AppHandle, geometry: ScreenGeometry) -> tauri::Result<()> 
     // window is created at its final frame. Setting them afterwards is
     // asynchronous on macOS and `setContentSize` keeps the bottom-left corner
     // fixed, so a position-then-size sequence pushes the top edge off-screen.
-    let scale = f64::from(geometry.scale_factor.max(0.01));
-    #[cfg(target_os = "macos")]
-    let (x, y, width, height) = (
-        f64::from(geometry.x),
-        f64::from(geometry.y),
-        f64::from(geometry.width),
-        f64::from(geometry.height),
-    );
-    #[cfg(not(target_os = "macos"))]
-    let (x, y, width, height) = (
-        f64::from(geometry.x) / scale,
-        f64::from(geometry.y) / scale,
-        f64::from(geometry.width) / scale,
-        f64::from(geometry.height) / scale,
-    );
-    #[cfg(target_os = "macos")]
-    let _ = scale;
+    let frame = logical(geometry);
 
     let window = WebviewWindowBuilder::new(app, &label, url)
         .title("Axio Capture")
@@ -124,8 +141,8 @@ fn open_overlay(app: &AppHandle, geometry: ScreenGeometry) -> tauri::Result<()> 
         .visible_on_all_workspaces(true)
         .accept_first_mouse(true)
         .focused(true)
-        .position(x, y)
-        .inner_size(width, height)
+        .position(frame.x, frame.y)
+        .inner_size(frame.width, frame.height)
         // Shown by `overlay_show` once the page has drawn the frozen screen,
         // so the user never sees a blank window flash.
         .visible(false)
@@ -217,8 +234,14 @@ pub fn cancel(app: &AppHandle) {
     restore_focus(app);
 }
 
+pub fn editor_visible(app: &AppHandle) -> bool {
+    app.get_webview_window(EDITOR_LABEL)
+        .and_then(|window| window.is_visible().ok())
+        .unwrap_or(false)
+}
+
 #[cfg(target_os = "macos")]
-fn unhide(app: &AppHandle) {
+pub fn unhide(app: &AppHandle) {
     if objc2_app_kit::NSRunningApplication::currentApplication().isHidden() {
         let _ = app.show();
     }
@@ -255,6 +278,16 @@ pub fn restore_focus(app: &AppHandle) {
 
 /// Open the editor on the current capture, or tell an existing one to reload.
 pub fn show_editor(app: &AppHandle) {
+    open_editor(app, None);
+}
+
+/// The same editor beside what was just captured. One that is already open
+/// stays where the user put it.
+pub fn show_preview(app: &AppHandle, frame: Frame) {
+    open_editor(app, Some(frame));
+}
+
+fn open_editor(app: &AppHandle, frame: Option<Frame>) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         #[cfg(target_os = "macos")]
@@ -273,14 +306,17 @@ pub fn show_editor(app: &AppHandle) {
             #[cfg(target_os = "macos")]
             let _ = handle.set_activation_policy(tauri::ActivationPolicy::Regular);
         }
-        let built =
+        let builder =
             WebviewWindowBuilder::new(&handle, EDITOR_LABEL, WebviewUrl::App("index.html".into()))
                 .title("Axio Capture")
-                .inner_size(1100.0, 760.0)
-                .min_inner_size(640.0, 420.0)
-                .center()
-                .build();
-        match built {
+                .min_inner_size(EDITOR_MIN.0, EDITOR_MIN.1);
+        let builder = match frame {
+            Some(frame) => builder
+                .inner_size(frame.width, frame.height)
+                .position(frame.x, frame.y),
+            None => builder.inner_size(EDITOR_MAX.0, EDITOR_MAX.1).center(),
+        };
+        match builder.build() {
             Ok(window) => {
                 let this = window.clone();
                 // close_editor retains the draft in memory before destroying the window.
@@ -294,6 +330,7 @@ pub fn show_editor(app: &AppHandle) {
                     // With no window left, drop back to a menu-bar-only app.
                     tauri::WindowEvent::Destroyed => {
                         let app = this.app_handle().clone();
+                        app.state::<AppState>().shelf().release();
                         restore_focus(&app);
                         std::thread::spawn(move || {
                             std::thread::sleep(Duration::from_millis(100));
@@ -324,12 +361,16 @@ pub fn show_settings(app: &AppHandle) {
     });
 }
 
-/// Open an image file as the current capture and show the editor.
+/// Put an image file on the shelf and show it in the editor.
 pub fn open_file(app: &AppHandle, path: &std::path::Path) {
+    let state = app.state::<AppState>();
+    if !state.shelf().has_room(shelf::now()) {
+        return explain_full(app);
+    }
     match capture::load_file(path) {
         Ok(png) => {
-            let state = app.state::<AppState>();
-            *state.capture.lock().expect("capture lock") = Some(Capture::new(png));
+            state.shelf().add(png, shelf::now());
+            shelf_window::changed(app);
             show_editor(app);
         }
         Err(error) => {

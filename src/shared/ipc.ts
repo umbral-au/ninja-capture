@@ -80,8 +80,25 @@ export function startCapture(): Promise<void> {
   return invoke("start_capture");
 }
 
-export function editorDraft(): Promise<{ id: number; draft: string | null } | null> {
+/** Copies of a capture that already left, so a later cover can say they lack it. */
+export interface Exports {
+  clipboard: boolean;
+  files: string[];
+}
+
+export interface EditorDraft {
+  id: number;
+  draft: string | null;
+  exports: Exports;
+}
+
+export function editorDraft(): Promise<EditorDraft | null> {
   return invoke("editor_draft");
+}
+
+/** Tell Rust about the marks after every change, without their picture. */
+export function updateDraft(captureId: number, draft: string | null): Promise<void> {
+  return invoke("update_draft", { captureId, draft });
 }
 
 export function onEditorClose(close: () => Promise<void>) {
@@ -91,8 +108,13 @@ export function onEditorClose(close: () => Promise<void>) {
   });
 }
 
-export function closeEditor(captureId: number | null, draft: string | null): Promise<void> {
-  return invoke("close_editor", { captureId, draft });
+/** `keep` holds on to a capture nobody has marked, copied or saved. */
+export function closeEditor(
+  captureId: number | null,
+  draft: string | null,
+  keep: boolean,
+): Promise<void> {
+  return invoke("close_editor", { captureId, draft, keep });
 }
 
 export function overlayShow(): Promise<void> {
@@ -115,11 +137,40 @@ export function overlayConfirm(selection: {
   return invoke("overlay_confirm", selection);
 }
 
-/** Send the editor's PNG to Rust with the action in a header. */
-export async function exportPng(png: Blob, action: ExportAction): Promise<ExportResult> {
-  const bytes = new Uint8Array(await png.arrayBuffer());
-  return invoke<ExportResult>("export_png", bytes, {
-    headers: { "x-axio-action": action },
+/**
+ * The marks and the picture made from them as one message, so Rust can check
+ * every cover: a 32-bit big-endian length, the marks, then the PNG.
+ */
+async function framed(png: Blob, draft: string | null): Promise<Uint8Array> {
+  const marks = new TextEncoder().encode(draft ?? "");
+  const picture = new Uint8Array(await png.arrayBuffer());
+  const bytes = new Uint8Array(4 + marks.length + picture.length);
+  new DataView(bytes.buffer).setUint32(0, marks.length);
+  bytes.set(marks, 4);
+  bytes.set(picture, 4 + marks.length);
+  return bytes;
+}
+
+/** Hand the finished picture out, once Rust has checked its covers. */
+export async function exportPng(
+  png: Blob,
+  action: ExportAction,
+  captureId: number,
+  draft: string | null,
+): Promise<ExportResult> {
+  return invoke<ExportResult>("export_png", await framed(png, draft), {
+    headers: { "x-axio-action": action, "x-axio-capture": String(captureId) },
+  });
+}
+
+/** Leave the marks and their finished picture on the shelf. */
+export async function keepCapture(
+  png: Blob,
+  captureId: number,
+  draft: string | null,
+): Promise<void> {
+  return invoke("keep_capture", await framed(png, draft), {
+    headers: { "x-axio-capture": String(captureId) },
   });
 }
 
@@ -128,4 +179,63 @@ export function exportAction(action: ExportAction): Promise<ExportResult> {
   return invoke<ExportResult>("export_png", new Uint8Array([0]), {
     headers: { "x-axio-action": action },
   });
+}
+
+/** What the shelf may know about a capture: counts and times, not its marks. */
+export interface Card {
+  id: number;
+  /** Changes with the finished picture. */
+  revision: number;
+  taken: number;
+  width: number;
+  height: number;
+  marks: number;
+  covers: number;
+  /** Whether there is a finished picture to show, copy or save. */
+  ready: boolean;
+  used: boolean;
+  pinned: boolean;
+  /** In the editor now. */
+  open: boolean;
+  /** When it leaves by itself, or null while it stays. */
+  leaves: number | null;
+}
+
+export function shelfList(): Promise<Card[]> {
+  return invoke("shelf_list");
+}
+
+/** The finished picture, small. */
+export async function shelfThumbnail(id: number): Promise<Blob> {
+  return new Blob([await invoke<ArrayBuffer>("shelf_thumbnail", { id })], { type: "image/png" });
+}
+
+/** Resolves to whether the shelf should close. */
+export function shelfCopy(id: number): Promise<boolean> {
+  return invoke("shelf_copy", { id });
+}
+
+/** Resolves to the path it was saved under. */
+export function shelfSave(id: number): Promise<string> {
+  return invoke("shelf_save", { id });
+}
+
+export function shelfEdit(id: number): Promise<void> {
+  return invoke("shelf_edit", { id });
+}
+
+export function shelfPin(id: number): Promise<void> {
+  return invoke("shelf_pin", { id });
+}
+
+export function shelfRemove(id: number): Promise<void> {
+  return invoke("shelf_remove", { id });
+}
+
+export function shelfClear(): Promise<void> {
+  return invoke("shelf_clear");
+}
+
+export function shelfClose(): Promise<void> {
+  return invoke("shelf_close");
 }

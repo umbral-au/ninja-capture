@@ -2,6 +2,25 @@
 
 ## 0.2.1 (unreleased)
 
+- Captures now stay on a **shelf** until you have used them. Take several in
+  a row, then copy, save, pin, remove or reopen each one with its marks still
+  editable. Open it from the tray or with `--shelf`. It holds 12 captures or
+  256 MB, only in memory. A copied or saved capture leaves after 8 hours or
+  when room is needed. One you have not used is never pushed out: Capture
+  tells you the shelf is full before it freezes the screen.
+- The editor opens beside the area you captured, with the five most used
+  tools in view and the rest under **More**. **Keep** closes it and leaves
+  the capture on the shelf.
+- Marks can be placed without a pointer: choose a tool, press Return on the
+  picture, move with the arrows, resize with Shift and press Return again.
+- Before a picture leaves, Capture checks that every Redact mark is solid in
+  it. If one is not, nothing is copied or saved and your marks stay.
+- If you cover something after copying or saving, the editor says which copy
+  still shows it. Undoing a cover says so too.
+- **Quit** in the tray and on the Mac menu bar warns when you have captures
+  that are not copied or saved, or that you pinned.
+- A capture that cannot be copied or saved straight away stays on the shelf
+  and a message says why.
 - macOS: Move to Applications no longer removes the installed copy when
   the move fails. The new copy is completed first and then swapped in. A
   copy that macOS runs from a quarantine location is recognised as

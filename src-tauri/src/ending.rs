@@ -10,6 +10,7 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
 use crate::discard::{self, Outcome, Prompt, Stage};
+use crate::overlay;
 use crate::state::AppState;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -18,6 +19,7 @@ pub enum Task {
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Move,
     Relaunch,
+    Quit,
 }
 
 /// Work that is done and takes effect once this process is replaced.
@@ -50,10 +52,10 @@ impl Progress {
         if let Some(running) = self.running {
             return Some(Blocker::Running(running));
         }
-        // A relaunch is what the installed copy is waiting for.
+        // Ending the process is what the installed copy is waiting for.
         match task {
             Task::Update | Task::Move => self.installed.clone().map(Blocker::Installed),
-            Task::Relaunch => None,
+            Task::Relaunch | Task::Quit => None,
         }
     }
 }
@@ -135,6 +137,75 @@ pub fn finish(app: &AppHandle) {
     }
 }
 
+/// Quit from a menu. Never waits, not even for a selection: whatever else is
+/// stuck, this has to be able to end the app.
+pub fn quit(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let state = app.state::<AppState>();
+        if state.selection.active() {
+            // Its overlays would cover the question.
+            overlay::cancel(&app);
+        }
+        if confirm_quit(&state, |prompt| discard::ask(&app, prompt)) {
+            app.exit(0);
+        }
+    });
+}
+
+fn confirm_quit(state: &AppState, ask: impl FnOnce(Prompt) -> bool) -> bool {
+    let claim = state.endings.claim(Task::Quit);
+    let running = match &claim {
+        // The question is already up.
+        Err(Blocker::Running(Task::Quit)) => return false,
+        Err(Blocker::Running(task)) => Some(*task),
+        Err(Blocker::Installed(_)) | Ok(_) => None,
+    };
+    let confirmed = quit_prompt(running, state.held_capture().is_some()).is_none_or(ask);
+    if confirmed {
+        std::mem::forget(claim);
+    }
+    confirmed
+}
+
+/// What quitting now would cost, if anything.
+fn quit_prompt(running: Option<Task>, holds_capture: bool) -> Option<Prompt> {
+    let busy = match running {
+        Some(Task::Update) => Some(
+            "An update is still in progress. Quitting now can interrupt it and leave Axio Capture \
+             unable to open.",
+        ),
+        Some(Task::Move) => Some(
+            "Axio Capture is still moving to the Applications folder. Quitting now can interrupt \
+             that.",
+        ),
+        Some(Task::Relaunch | Task::Quit) | None => None,
+    };
+    let loses = holds_capture.then_some(
+        "Quitting discards the captures on your shelf and their annotations. They are kept only \
+         in memory, and at least one is pinned or has not been copied or saved.",
+    );
+    let (title, proceed) = match (busy, loses) {
+        (None, None) => return None,
+        (Some(_), None) => ("Quit during an installation?", "Quit anyway"),
+        (_, Some(_)) => ("Save your captures before quitting?", "Discard and quit"),
+    };
+    let message = [
+        busy,
+        loses,
+        loses.and(Some("Choose Later to copy or save what you need first.")),
+    ];
+    Some(Prompt {
+        title,
+        message: message
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("\n\n"),
+        proceed,
+    })
+}
+
 /// Tell the user why a task did not start and, when only the restart is left,
 /// offer that instead. Blocks, so never on the main thread.
 pub fn explain(app: &AppHandle, blocker: Blocker) {
@@ -170,6 +241,7 @@ pub fn busy(task: Task) -> String {
         Task::Update => "An update is already in progress.",
         Task::Move => "A move to the Applications folder is already in progress.",
         Task::Relaunch => "A relaunch is already waiting for your answer.",
+        Task::Quit => "Axio Capture has asked whether to quit.",
     };
     format!("{what} Answer any question Axio Capture has open or let it finish, then try again.")
 }
@@ -217,25 +289,25 @@ impl Installed {
     pub fn discard_prompt(&self) -> Prompt {
         match self {
             Self::Update { version } => Prompt {
-                title: "Save your capture before restarting?",
+                title: "Save your captures before restarting?",
                 message: format!(
                     "Version {version} is installed and opens the next time Axio Capture starts. \
-                     Restarting now discards your current capture and its annotations, which are \
-                     kept only in memory.\n\n\
-                     Choose Later to copy or save the capture first, then choose Check for \
-                     updates… in the Axio Capture menu to restart. If you have already done \
-                     that, discard it and restart."
+                     Restarting now discards the captures on your shelf and their annotations. \
+                     They are kept only in memory, and at least one is pinned or has not been \
+                     copied or saved.\n\n\
+                     Choose Later to copy or save what you need first, then choose Check for \
+                     updates… in the Axio Capture menu to restart."
                 ),
                 proceed: "Discard and restart",
             },
             Self::Move { .. } => Prompt {
-                title: "Save your capture before relaunching?",
+                title: "Save your captures before relaunching?",
                 message: "Axio Capture is now in the Applications folder. Relaunching from there \
-                          discards your current capture and its annotations, which are kept only \
-                          in memory.\n\n\
-                          Choose Later to copy or save the capture first, then choose Check for \
-                          updates… in the Axio Capture menu to relaunch. If you have already \
-                          done that, discard it and relaunch."
+                          discards the captures on your shelf and their annotations. They are \
+                          kept only in memory, and at least one is pinned or has not been copied \
+                          or saved.\n\n\
+                          Choose Later to copy or save what you need first, then choose Check for \
+                          updates… in the Axio Capture menu to relaunch."
                     .into(),
                 proceed: "Discard and relaunch",
             },
@@ -249,12 +321,11 @@ mod tests {
     use std::panic::{AssertUnwindSafe, catch_unwind};
 
     use super::*;
-    use crate::state::Capture;
 
-    const TASKS: [Task; 3] = [Task::Update, Task::Move, Task::Relaunch];
+    const TASKS: [Task; 4] = [Task::Update, Task::Move, Task::Relaunch, Task::Quit];
 
     fn take_capture(state: &AppState) {
-        *state.capture.lock().unwrap() = Some(Capture::new(vec![1]));
+        state.take_capture();
     }
 
     fn update() -> Installed {
@@ -451,6 +522,78 @@ mod tests {
     }
 
     #[test]
+    fn quitting_with_nothing_to_lose_does_not_ask() {
+        let state = AppState::default();
+        assert!(confirm_quit(&state, |_| panic!("nothing to lose")));
+
+        let state = AppState::default();
+        state.take_capture();
+        let id = state.shelf().current().unwrap().id;
+        state
+            .shelf()
+            .exported(id, crate::shelf::Export::Clipboard, 0);
+        assert!(confirm_quit(&state, |_| panic!("it was copied")));
+    }
+
+    #[test]
+    fn quitting_with_unused_work_asks_and_can_be_called_off() {
+        let state = AppState::default();
+        state.take_capture();
+        let answer = |agree: bool| {
+            confirm_quit(&state, |prompt| {
+                assert!(prompt.message.contains("Quitting discards the captures"));
+                assert!(prompt.message.contains("Choose Later to copy or save"));
+                assert!(
+                    !confirm_quit(&state, |_| panic!("already asking")),
+                    "one question at a time"
+                );
+                agree
+            })
+        };
+        assert!(!answer(false));
+        assert_eq!(refused(&state, Task::Update), None, "updates work again");
+        assert!(answer(true));
+        assert_eq!(
+            refused(&state, Task::Update),
+            Some(Blocker::Running(Task::Quit))
+        );
+    }
+
+    #[test]
+    fn quitting_warns_about_an_installation_but_never_traps_the_user() {
+        for task in [Task::Update, Task::Move] {
+            let state = AppState::default();
+            let claim = state.endings.claim(task).unwrap();
+            let ask = |agree: bool| {
+                confirm_quit(&state, |prompt| {
+                    assert!(prompt.message.contains("Quitting now can interrupt"));
+                    assert!(!prompt.message.contains("shelf"));
+                    agree
+                })
+            };
+            assert!(!ask(false));
+            assert!(ask(true));
+            drop(claim);
+        }
+        let state = AppState::default();
+        state.take_capture();
+        let _claim = state.endings.claim(Task::Update).unwrap();
+        confirm_quit(&state, |prompt| {
+            assert!(prompt.message.contains("update is still in progress"));
+            assert!(prompt.message.contains("discards the captures"));
+            false
+        });
+    }
+
+    /// An overlay that never appears leaves its selection open for good.
+    #[test]
+    fn quitting_does_not_wait_for_a_selection() {
+        let state = AppState::default();
+        assert!(state.selection.begin());
+        assert!(confirm_quit(&state, |_| panic!("nothing to lose")));
+    }
+
+    #[test]
     fn a_second_restart_prompt_is_not_stacked_on_the_first() {
         let state = AppState::default();
         let claim = state.endings.claim(Task::Relaunch).unwrap();
@@ -467,7 +610,7 @@ mod tests {
         for installed in [update(), moved()] {
             let message = installed.discard_prompt().message;
             for part in [
-                "discards your current capture",
+                "discards the captures on your shelf",
                 "Choose Later to copy or save",
                 "Check for updates…",
             ] {

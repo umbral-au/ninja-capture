@@ -110,13 +110,20 @@ Read `AGENTS.md` for the module map. The shape:
   undoable snapshots. Redact covers whole image pixels before any Blur
   samples them and again above the finished annotations. A drag belongs
   to one pointer. It blocks all four editor exports until release or
-  cancellation. Closing keeps the original crop and editable history in
-  memory for the current capture. Replacing the image replaces both.
+  cancellation. Closing keeps the original crop and editable history on the
+  shelf. The keyboard places the same marks as a pointer.
   A display scale change can happen without a window resize. The editor
   watches both and refits the preview and active text box while keeping
   the canvas bitmap at its original dimensions.
+- **Pictures** (`picture.rs`): `Original` is what was captured, `Final` is what
+  may leave. `press` makes a `Final` after it has read the covers from the
+  draft's own marks and found every one of them solid in the flattened PNG.
+- **Shelf** (`shelf.rs`, `shelf_window.rs`, `src/shelf/main.ts`): captures with
+  their marks, in memory. The rules are in `shelf.rs` and have no window or
+  clock in them. The page gets finished thumbnails and counts, nothing else.
 - **IPC** (`commands.rs`, `src/shared/ipc.ts`): images cross as raw bytes,
-  never base64. Export takes a raw PNG body with the action in a header.
+  never base64. Export takes the marks and the PNG made from them in one raw
+  body (`unframe`), with the action and the capture in headers.
   The editor fetches draft metadata first and requests matching PNG bytes
   by capture ID. A stale close cannot attach edits to a different image.
 - **Settings** (`settings.rs`): one JSON file, `#[serde(default)]` on every
@@ -129,8 +136,8 @@ Read `AGENTS.md` for the module map. The shape:
   with `export::save_new` (exclusive create, `-2`, `-3`, ... or the next
   `%n%`), so they never replace a file; Save As still may.
 - **Ending the process** (`ending.rs`, `discard.rs`, `selection.rs`): one
-  update, move or relaunch at a time, a warning before an open capture is
-  lost, and turns between region selections and installs.
+  update, move or relaunch at a time, a warning before captures on the shelf
+  are lost, and turns between region selections and installs.
 - **Updater** (`updater.rs`), **permission** (`permission.rs`), **install**
   (`install.rs`), **hotkey**, **tray**, **cli**: each a small file.
 
@@ -151,7 +158,8 @@ Read `AGENTS.md` for the module map. The shape:
   in `setup` (tao applies it after setup, so a runtime call there is
   overwritten).
 - **Close destroys the window.** Manual and successful automatic closes
-  store the draft before destroying the webview. No draft file is written.
+  store the draft on the shelf before destroying the webview. No draft file
+  is written.
   On macOS, yield focus through AppKit when Capture is still active. If a
   selection interrupted editing, cancelling it restores that editor.
 - **Signed with an Apple Development identity.** macOS ties the Screen
@@ -173,8 +181,16 @@ Read `AGENTS.md` for the module map. The shape:
   Without one there is no extra prompt. The dialog plugin reports Escape, the
   close button and an alert that failed to open as the last button, so the
   last button is Cancel, never the one that discards. macOS gives Escape only
-  to a button with that exact title. Quit in the tray menu and macOS's own
-  Quit & Reopen end the app without this check.
+  to a button with that exact title. Quit in the tray and in the Mac menu ask
+  through `ending::quit`, which never waits for a selection, an update or a
+  move. macOS's own Quit & Reopen and logging out still end the app without
+  this check.
+- **What counts as something to lose is a counter, not a capture.**
+  `Shelf::at_risk` is `None` once everything is copied, saved or let go, and
+  otherwise a number that rises when there is more to lose. A person who
+  agreed to lose what was there is asked again only if something was added.
+- **A full shelf refuses before the screen freezes.** Refusing afterwards
+  would leave the new capture with nowhere to go.
 - **Selections and installs take turns.** `Selection` is free, selecting or
   held. `discard::guard` waits for a selection to end, then holds new ones off
   until the work is over, or for good when the process is about to end. The
@@ -225,6 +241,15 @@ After manual close and each automatic close, type into the original
 window without clicking it. Reopen the editor, check the mask before
 export, undo and redo it, and compare the reopened output pixel for pixel.
 Opening a new image must start with no marks or undo history.
+
+**Shelf check, not run yet.** Everything below has unit tests with synthetic
+pictures only. On an isolated Mac: copy and save a covered capture and confirm
+`press` accepts the colour WebKit really writes (it allows ±3 per channel, but
+only one colour throughout a cover). Fill the shelf with unused captures and
+check that the next one is refused before the screen freezes. Check that the
+shelf and editor never appear in a capture, that the editor opens beside the
+region on each display, and that closing either returns focus. Press ⌘Q with
+the editor open and with only the shelf open.
 
 **Display scale check.** Move the editor from 2× to 1× and back at a fixed
 window size. A 1280 × 640 image in a 1100 × 604 stage should occupy

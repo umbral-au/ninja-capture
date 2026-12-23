@@ -1,4 +1,5 @@
 //! Portable attachment: only the final annotated PNG and explicit metadata.
+use crate::picture::Final;
 use anyhow::{Result, ensure};
 use sha2::{Digest, Sha256};
 use std::{
@@ -6,7 +7,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub fn export(png: &[u8], directory: &Path) -> Result<PathBuf> {
+pub fn export(picture: &Final, directory: &Path) -> Result<PathBuf> {
+    let png = picture.png();
     ensure!(
         png.len() <= 32 * 1024 * 1024 && png.starts_with(b"\x89PNG\r\n\x1a\n"),
         "expected a PNG under 32 MiB"

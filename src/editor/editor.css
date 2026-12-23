@@ -94,6 +94,22 @@ input:disabled {
   padding: 0;
 }
 
+#tools.compact [data-extra] {
+  display: none;
+}
+
+#tools #more {
+  width: auto;
+  padding: 0 9px;
+  font-size: 13px;
+}
+
+button:focus-visible,
+#canvas:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 #tools [data-tool="redact"] {
   display: inline-flex;
   align-items: center;

@@ -17,8 +17,12 @@ mod install;
 mod naming;
 mod overlay;
 mod permission;
+mod picture;
+mod placement;
 mod selection;
 mod settings;
+mod shelf;
+mod shelf_window;
 mod state;
 mod tray;
 mod updater;
@@ -41,7 +45,10 @@ fn autostart_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
 
 pub fn run() {
     permission::answer_probe();
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(tray::app_menu);
+    builder
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
             // A second launch forwards its arguments here; with none it is a
             // capture request.
@@ -71,6 +78,7 @@ pub fn run() {
                 .expect("settings lock") = loaded;
             tray::install(&handle)?;
             cli::handle(&handle, std::env::args().skip(1), None, false);
+            shelf_window::sweep(handle.clone());
             let startup = handle.clone();
             std::thread::spawn(move || {
                 install::offer_move_to_applications(&startup);
@@ -86,6 +94,8 @@ pub fn run() {
             commands::overlay_confirm,
             commands::editor_draft,
             commands::editor_image,
+            commands::update_draft,
+            commands::keep_capture,
             commands::close_editor,
             commands::export_png,
             commands::app_info,
@@ -94,6 +104,15 @@ pub fn run() {
             commands::pick_save_dir,
             commands::preview_file_name,
             commands::naming_tokens,
+            shelf_window::shelf_list,
+            shelf_window::shelf_thumbnail,
+            shelf_window::shelf_copy,
+            shelf_window::shelf_save,
+            shelf_window::shelf_edit,
+            shelf_window::shelf_pin,
+            shelf_window::shelf_remove,
+            shelf_window::shelf_clear,
+            shelf_window::shelf_close,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Axio Capture")
@@ -110,7 +129,7 @@ pub fn run() {
                 let state = app.state::<state::AppState>();
                 if !state.selection.active()
                     && (app.get_webview_window(overlay::EDITOR_LABEL).is_some()
-                        || state.capture.lock().is_ok_and(|capture| capture.is_some()))
+                        || state.shelf().current().is_some())
                 {
                     overlay::show_editor(app);
                 }

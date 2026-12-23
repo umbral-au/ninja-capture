@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Shelf</title>
+    <link rel="stylesheet" href="/src/shelf/shelf.css" />
+  </head>
+  <body>
+    <header>
+      <h1>Captures</h1>
+      <button id="capture" title="Capture a region">New capture</button>
+      <button id="clear">Clear</button>
+    </header>
+    <main>
+      <ul id="cards" aria-label="Captures, newest first"></ul>
+      <p id="empty" hidden>Nothing here yet. Captures stay on the shelf until you have used them.</p>
+    </main>
+    <footer>
+      <p id="status" role="status"></p>
+      <p>Only in memory. Quitting Axio Capture clears the shelf.</p>
+    </footer>
+    <script type="module" src="/src/shelf/main.ts"></script>
+  </body>
+</html>

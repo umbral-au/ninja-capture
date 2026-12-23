@@ -2,14 +2,15 @@
 //! (the single-instance plugin forwards those to the running process).
 //!
 //! `--capture` starts a region capture, `--open <image>` opens a file in the
-//! editor. Nothing else is recognised here; `permission` answers its own
-//! private probe argument before the app starts.
+//! editor and `--shelf` opens the shelf. Nothing here reads the shelf, because
+//! any program could ask. Nothing else is recognised here; `permission` answers
+//! its own private probe argument before the app starts.
 
 use std::path::{Path, PathBuf};
 
 use tauri::AppHandle;
 
-use crate::overlay;
+use crate::{overlay, shelf_window};
 
 pub fn handle(
     app: &AppHandle,
@@ -24,6 +25,10 @@ pub fn handle(
         match arg.as_str() {
             "--capture" => {
                 overlay::begin_capture(app.clone());
+                acted = true;
+            }
+            "--shelf" => {
+                shelf_window::show(app);
                 acted = true;
             }
             "--open" => {
