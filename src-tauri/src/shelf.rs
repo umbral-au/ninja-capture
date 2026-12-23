@@ -26,7 +26,7 @@ pub const UNFINISHED: &str = "Open this capture in the editor first, so its mark
 /// `export::serving` for Linux.
 pub const AT_RISK: &str = if cfg!(target_os = "linux") {
     "at least one is pinned, has not been copied or saved, or is only on the clipboard, which \
-     empties when Axio Capture ends."
+     can empty when Axio Capture ends."
 } else {
     "at least one is pinned or has not been copied or saved."
 };
@@ -154,8 +154,9 @@ pub struct Shelf {
     items: Vec<Item>,
     /// The one in the editor. It never leaves by itself.
     open: Option<u64>,
-    /// The one that was copied last.
-    copied: Option<u64>,
+    /// The last copy, until the same picture is saved. The clipboard can still
+    /// hold it after the capture has left the shelf.
+    only_copied: Option<(u64, Edition)>,
     /// Rises whenever there is more to lose than before.
     work: u64,
 }
@@ -182,13 +183,8 @@ impl Shelf {
     /// does the last copy while this process is `serving` it, unless the same
     /// picture was saved.
     pub fn at_risk(&self, serving: bool) -> Option<u64> {
-        let only_copied = |item: &Item| {
-            serving && self.copied == Some(item.id) && item.saved != Some(item.edition())
-        };
-        self.items
-            .iter()
-            .any(|item| !item.used() || item.pinned || only_copied(item))
-            .then_some(self.work)
+        let work = self.items.iter().any(|item| !item.used() || item.pinned);
+        (work || serving && self.only_copied.is_some()).then_some(self.work)
     }
 
     pub fn is_open(&self, id: u64) -> bool {
@@ -205,6 +201,11 @@ impl Shelf {
             .map(Item::bytes)
             .collect();
         kept.len() < LIMIT && kept.iter().sum::<usize>() < MAX_BYTES
+    }
+
+    /// `add`, unless there is no room. Two programs may open a file at once.
+    pub fn add_if_room(&mut self, png: Vec<u8>, now: u64) -> Option<u64> {
+        self.has_room(now).then(|| self.add(png, now))
     }
 
     /// Put a new capture on the shelf and in the editor. Only used captures
@@ -297,11 +298,13 @@ impl Shelf {
         match export {
             Export::Clipboard => {
                 item.exports.clipboard = true;
-                self.copied = Some(id);
+                let saved = item.saved == Some(edition);
+                self.only_copied = (!saved).then_some((id, edition));
             }
             Export::File(path) => {
                 item.exports.files.push(path);
                 item.saved = Some(edition);
+                self.only_copied.take_if(|copy| *copy == (id, edition));
             }
         }
     }
@@ -480,6 +483,17 @@ mod tests {
     }
 
     #[test]
+    fn two_files_opened_at_once_do_not_share_the_last_place() {
+        let mut shelf = Shelf::default();
+        for _ in 1..LIMIT {
+            unused(&mut shelf, NOW);
+        }
+        assert!(shelf.add_if_room(vec![1], NOW).is_some());
+        assert!(shelf.add_if_room(vec![1], NOW).is_none());
+        assert_eq!(shelf.items.len(), LIMIT);
+    }
+
+    #[test]
     fn the_limit_counts_bytes_as_well() {
         let mut shelf = Shelf::default();
         let big = shelf.add(vec![0; MAX_BYTES], NOW);
@@ -628,6 +642,47 @@ mod tests {
         export(&mut shelf, next, file(), NOW);
         export(&mut shelf, next, Export::Clipboard, NOW);
         assert_eq!(shelf.at_risk(true), None, "the first copy was replaced");
+    }
+
+    /// The clipboard still holds it when the shelf no longer does.
+    #[test]
+    fn a_copy_this_process_still_serves_can_outlast_its_capture() {
+        type Leave = fn(&mut Shelf, u64);
+        let leaves: [Leave; 4] = [
+            |shelf, id| shelf.remove(id).unwrap(),
+            |shelf, _| shelf.clear(),
+            |shelf, _| assert!(shelf.expire(NOW + KEEP_MS)),
+            |shelf, id| {
+                while shelf.get(id).is_some() {
+                    let next = shelf.add(vec![1], NOW);
+                    export(shelf, next, Export::File("/captures/next.png".into()), NOW);
+                    shelf.close(next, false, NOW + 1);
+                }
+            },
+        ];
+        for leave in leaves {
+            let mut shelf = Shelf::default();
+            let id = used(&mut shelf, NOW);
+            leave(&mut shelf, id);
+            assert!(shelf.get(id).is_none());
+            assert!(shelf.at_risk(true).is_some());
+            assert_eq!(shelf.at_risk(false), None);
+        }
+    }
+
+    #[test]
+    fn a_file_with_other_marks_does_not_replace_what_was_copied() {
+        let mut shelf = Shelf::default();
+        let id = used(&mut shelf, NOW);
+        shelf.mark(id, Some("arrow".into())).unwrap();
+        export(
+            &mut shelf,
+            id,
+            Export::File("/captures/one.png".into()),
+            NOW,
+        );
+        assert!(shelf.at_risk(true).is_some(), "the copy has no arrow");
+        assert_eq!(shelf.at_risk(false), None);
     }
 
     #[test]

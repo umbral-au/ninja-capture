@@ -216,10 +216,11 @@ Read `AGENTS.md` for the module map. The shape:
   agreed to lose what was there is asked again only if something was added.
 - **On Linux a copy ends with this process.** X11 keeps no clipboard of its own,
   so `export::serving` is true until another program copies. Until then the
-  last copied capture counts as something to lose unless the same picture was
-  saved. It still makes way for new captures like any other used one.
-- **Windows are built outside other handlers.** Tauri documents a hang on
-  Windows when a plain command or an event handler builds one, and the shortcut
+  last copy counts as something to lose unless the same picture was saved, also
+  after its capture has left the shelf. A clipboard manager may keep the copy,
+  but Capture cannot tell.
+- **Commands, shortcuts and second launches build no window themselves.** Tauri
+  documents a hang on Windows when one is built inside them, and the shortcut
   plugin holds its lock while it calls us. Edit on the shelf is an `async`
   command, and the shelf shortcut and a second launch each start a thread.
   This is from reading the sources; nobody has run it on Windows.

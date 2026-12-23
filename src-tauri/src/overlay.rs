@@ -430,13 +430,15 @@ pub fn show_settings(app: &AppHandle) {
 
 /// Put an image file on the shelf and show it in the editor.
 pub fn open_file(app: &AppHandle, path: &std::path::Path) {
-    let state = app.state::<AppState>();
-    if !state.shelf().has_room(shelf::now()) {
-        return explain_full(app);
-    }
     match capture::load_file(path) {
         Ok(png) => {
-            state.shelf().add(png, shelf::now());
+            let added = app
+                .state::<AppState>()
+                .shelf()
+                .add_if_room(png, shelf::now());
+            if added.is_none() {
+                return explain_full(app);
+            }
             shelf_window::changed(app);
             show_editor(app);
         }

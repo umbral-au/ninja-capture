@@ -131,18 +131,20 @@ pub fn copy(picture: &Final) -> Result<()> {
 
     let mut clipboard = arboard::Clipboard::new().context("opening the clipboard")?;
     #[cfg(target_os = "linux")]
+    let again = data.clone();
+    clipboard.set_image(data).context("writing the clipboard")?;
+    #[cfg(target_os = "linux")]
     {
         use arboard::SetExtLinux;
         use std::sync::atomic::Ordering;
         SERVING.fetch_add(1, Ordering::SeqCst);
-        // It returns once another copy has replaced this one.
+        // Waiting is only possible while setting, and hides a failure until
+        // another copy has replaced this one. So this sets it a second time.
         std::thread::spawn(move || {
-            let _ = clipboard.set().wait().image(data);
+            let _ = clipboard.set().wait().image(again);
             SERVING.fetch_sub(1, Ordering::SeqCst);
         });
     }
-    #[cfg(not(target_os = "linux"))]
-    clipboard.set_image(data).context("writing the clipboard")?;
     Ok(())
 }
 

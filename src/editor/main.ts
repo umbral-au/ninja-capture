@@ -403,9 +403,13 @@ async function putAway(): Promise<void> {
 }
 
 async function closeDraft(keep = false): Promise<void> {
+  const id = captureId;
   await putAway();
+  // Another capture took its place meanwhile. This one is on the shelf, and
+  // nobody asked to close that one.
+  if (id !== captureId) return;
   try {
-    await closeEditor(captureId, serializeDraft(), keep);
+    await closeEditor(id, serializeDraft(), keep);
   } catch (error) {
     setStatus(`Could not close. Your edits are still here. ${String(error)}`);
   }
@@ -1043,7 +1047,8 @@ function closeSettings(): void {
 /** Settings for the shelf. Disabled until they are read, so blanks never replace them. */
 const toolkitFields = $<HTMLFieldSetElement>("toolkit");
 const skipField = field<HTMLTextAreaElement>("clipboard_skip");
-let skipAsOpened = "";
+const skipLines = () => skipField.value.split("\n").map((app) => app.trim()).filter(Boolean);
+let skipAsOpened: string[] = [];
 
 async function openToolkit(): Promise<void> {
   toolkitFields.disabled = true;
@@ -1053,7 +1058,7 @@ async function openToolkit(): Promise<void> {
     field<HTMLInputElement>("island").checked = current.island;
     field<HTMLInputElement>("clipboard").checked = current.clipboard;
     skipField.value = current.clipboard_skip.join("\n");
-    skipAsOpened = skipField.value;
+    skipAsOpened = current.clipboard_skip;
     toolkitFields.disabled = false;
   } catch (error) {
     console.error(error);
@@ -1064,20 +1069,17 @@ async function openToolkit(): Promise<void> {
 async function saveToolkit(): Promise<boolean> {
   if (toolkitFields.disabled) return false;
   const shortcut = field<HTMLInputElement>("shelf_shortcut").value.trim();
-  const skip = skipField.value;
+  const skip = skipLines();
   // Read again: the shelf may have paused the history or listed another app
   // since the panel opened.
   const current = await getToolkit();
-  const opened = skipAsOpened.split("\n");
-  const listed = current.clipboard_skip.filter((app) => !opened.includes(app));
+  const listed = current.clipboard_skip.filter((app) => !skipAsOpened.includes(app));
   await setToolkit({
     ...current,
     shelf_shortcut: shortcut === "" ? null : shortcut,
     island: field<HTMLInputElement>("island").checked,
     clipboard: field<HTMLInputElement>("clipboard").checked,
-    clipboard_skip: skip === skipAsOpened
-      ? current.clipboard_skip
-      : [...skip.split("\n").map((app) => app.trim()).filter(Boolean), ...listed],
+    clipboard_skip: [...skip, ...listed],
   });
   skipAsOpened = skip;
   return true;

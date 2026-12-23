@@ -77,6 +77,9 @@ captures, `Ctrl/⌘+C` copies, `S` saves, `E` opens the editor, `P` pins and
 - It is only in memory. Quitting, a crash or a restart empties it, and the
   originals are never written to disk. Undo can reveal the original pixels in
   the editor, but the shelf shows and hands out only finished pictures.
+- On Linux the clipboard can lose a copied picture when Capture ends. **Quit**
+  and an update therefore also warn about your last copy, unless you saved the
+  same picture or have copied something else since.
 
 ## Settings
 
@@ -136,10 +139,9 @@ Copy or save your captures before you flip it, because relaunching or
 quitting empties the shelf. Capture's own relaunch and **Quit** warn first;
 after **Later**, start a capture to be asked again. Other ways to quit do not
 warn: Quit in the Dock menu, `Q` in the app switcher, Quit & Reopen from macOS
-and logging out. On Linux a copied picture leaves the clipboard when Capture
-ends, so the warning also counts the last capture you copied and did not save.
-If macOS offers Quit & Reopen, that applies the grant too. If nothing
-relaunches Capture, quit it from its menu bar icon and open it again.
+and logging out. If macOS offers Quit & Reopen, that
+applies the grant too. If nothing relaunches Capture, quit it from its menu
+bar icon and open it again.
 
 If the app cannot check the permission, it asks without resetting the entry.
 

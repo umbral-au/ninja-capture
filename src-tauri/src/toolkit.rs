@@ -7,7 +7,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 
@@ -162,39 +162,54 @@ pub fn path(app: &AppHandle) -> Result<PathBuf> {
     Ok(settings.with_file_name("toolkit.json"))
 }
 
-/// The settings, and a message when the file could not be used. It is set
-/// aside then, so nothing in it is lost and saving cannot replace it.
-pub fn load(path: &Path) -> (Toolkit, Option<String>) {
-    let off = |what: String| {
-        let message = format!(
-            "The settings for the shelf shortcut, the island and clipboard history could not be \
-             used, so all three are off. {what}"
-        );
-        (Toolkit::default(), Some(message))
-    };
-    match std::fs::read(path) {
-        Ok(bytes) => match serde_json::from_slice::<Toolkit>(&bytes) {
-            Ok(toolkit) if toolkit.schema == SCHEMA => return (toolkit, None),
-            Ok(toolkit) => eprintln!("axio-capture: toolkit.json has schema {}", toolkit.schema),
-            Err(error) => eprintln!("axio-capture: toolkit.json: {error}"),
-        },
+/// What the file holds. A missing one holds the defaults.
+fn read(path: &Path) -> Result<Toolkit> {
+    let bytes = match std::fs::read(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return (Toolkit::default(), None);
+            return Ok(Toolkit::default());
         }
-        Err(error) => eprintln!("axio-capture: toolkit.json: {error}"),
-    }
+        bytes => bytes?,
+    };
+    let toolkit: Toolkit = serde_json::from_slice(&bytes)?;
+    ensure!(toolkit.schema == SCHEMA, "it has schema {}", toolkit.schema);
+    Ok(toolkit)
+}
+
+/// Keep a file that cannot be used under another name.
+fn set_aside(path: &Path) -> Result<PathBuf> {
     let seconds = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs());
     let aside = path.with_file_name(format!("toolkit.unreadable-{seconds}.json"));
-    off(match std::fs::rename(path, &aside) {
-        Ok(()) => format!("The old file is now {}", aside.display()),
-        Err(error) => format!("{}: {error}", path.display()),
-    })
+    std::fs::rename(path, &aside).with_context(|| format!("renaming {}", path.display()))?;
+    Ok(aside)
+}
+
+/// The settings, and a message when the file could not be used. It is set
+/// aside then, so nothing in it is lost.
+pub fn load(path: &Path) -> (Toolkit, Option<String>) {
+    let error = match read(path) {
+        Ok(toolkit) => return (toolkit, None),
+        Err(error) => error,
+    };
+    eprintln!("axio-capture: toolkit.json: {error:#}");
+    let outcome = match set_aside(path) {
+        Ok(aside) => format!("The old file is now {}", aside.display()),
+        Err(error) => format!("{error:#}"),
+    };
+    let message = format!(
+        "The settings for the shelf shortcut, the island and clipboard history could not be \
+         used, so all three are off. {outcome}"
+    );
+    (Toolkit::default(), Some(message))
 }
 
 /// Written beside the file and then renamed, so a crash leaves the old one.
 pub fn save(path: &Path, toolkit: &Toolkit) -> Result<()> {
+    // One that could not be set aside when it was read is still there.
+    if read(path).is_err() {
+        set_aside(path)?;
+    }
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("creating {}", parent.display()))?;
@@ -541,6 +556,30 @@ mod tests {
         assert!(problem.unwrap().contains(&names[0]));
         save(&folder.file(), &toolkit).unwrap();
         assert!(folder.0.join(&names[0]).exists());
+    }
+
+    /// Another program may hold it for a moment, or the folder is read-only.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_could_not_be_set_aside_is_not_replaced_later_either() {
+        use std::os::unix::fs::PermissionsExt;
+        let allow = |path: &Path, mode| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let folder = Folder::new();
+        std::fs::write(folder.file(), "from a newer version").unwrap();
+        allow(&folder.0, 0o500);
+        let (toolkit, problem) = load(&folder.file());
+        let refused = save(&folder.file(), &toolkit).is_err();
+        allow(&folder.0, 0o700);
+        assert!(problem.is_some() && refused);
+        assert_eq!(folder.names(), ["toolkit.json"]);
+
+        save(&folder.file(), &toolkit).unwrap();
+        let names = folder.names();
+        assert_eq!(names.len(), 2, "{names:?}");
+        let kept = std::fs::read_to_string(folder.0.join(&names[1])).unwrap();
+        assert_eq!(kept, "from a newer version");
     }
 
     #[test]

@@ -35,8 +35,8 @@
   still shows it. Undoing a cover says so too.
 - **Quit** in the tray and on the Mac menu bar warns when you have captures
   that are not copied or saved, or that you pinned. On Linux it also warns
-  about the last one you copied but did not save, because the clipboard loses
-  it when Capture ends. Quit in the Dock menu and
+  about the last one you copied but did not save, because the clipboard can
+  lose it when Capture ends. Quit in the Dock menu and
   the app switcher does not warn yet.
 - A capture that cannot be copied or saved straight away stays on the shelf
   and a message says why. If only one of the two failed, the message says

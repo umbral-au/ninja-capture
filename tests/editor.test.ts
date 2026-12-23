@@ -178,6 +178,18 @@ describe("shelf settings", () => {
     ));
   });
 
+  test("an app taken off the list again does not come back with the next try", async () => {
+    vi.mocked(ipc.setSettings).mockRejectedValueOnce("No space left on device");
+    input("clipboard_skip").value = "Passwords\nMail ";
+    submit();
+    await vi.waitFor(() => expect(element("settings-error").hidden).toBe(false));
+    vi.mocked(ipc.getToolkit).mockResolvedValue({ ...toolkit, clipboard_skip: ["Passwords", "Mail"] });
+    input("clipboard_skip").value = "Passwords";
+    submit();
+    await vi.waitFor(() => expect(element("settings").hidden).toBe(true));
+    expect(ipc.setToolkit).toHaveBeenLastCalledWith({ ...toolkit, clipboard_skip: ["Passwords"] });
+  });
+
   test("a refused shelf shortcut is explained and stays editable", async () => {
     vi.mocked(ipc.setToolkit).mockRejectedValueOnce('"Alt+F9" already takes a capture');
     input("shelf_shortcut").value = "Alt+F9";
@@ -595,6 +607,20 @@ describe("drawing and exporting", () => {
       await requestClose();
       expect(ipc.keepCapture).toHaveBeenCalledExactlyOnceWith(
         expect.any(Blob), captureId, expect.stringContaining("redact"));
+    });
+
+    test("closing one capture never closes the next one, which nobody has seen", async () => {
+      cover();
+      let kept!: () => void;
+      vi.mocked(ipc.keepCapture).mockImplementationOnce(() => new Promise(resolve => { kept = () => resolve(); }));
+      const closing = requestClose();
+      await vi.waitFor(() => expect(ipc.keepCapture).toHaveBeenCalledOnce());
+      vi.mocked(ipc.editorDraft).mockResolvedValue({ id: ++captureId, draft: null, exports: nothingLeft });
+      await reload();
+      kept();
+      await closing;
+      expect(ipc.closeEditor).not.toHaveBeenCalled();
+      expect(status()).toBe("Captured");
     });
 
     test("Keep waits while a mark is being drawn", () => {
