@@ -179,6 +179,20 @@ pub fn overlay_cancel(app: AppHandle) {
     overlay::cancel(&app);
 }
 
+/// Give the keyboard to the next display's overlay.
+#[tauri::command]
+pub fn overlay_next(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    let mut windows = overlay::overlay_windows(&app);
+    windows.sort_by(|a, b| a.label().cmp(b.label()));
+    let at = windows
+        .iter()
+        .position(|overlay| overlay.label() == window.label())
+        .ok_or("Only a capture can do that")?;
+    windows[(at + 1) % windows.len()]
+        .set_focus()
+        .map_err(|e| e.to_string())
+}
+
 /// A selection in the overlay's own CSS-pixel space.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]

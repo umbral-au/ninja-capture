@@ -118,6 +118,7 @@ pub fn run() {
             commands::overlay_image,
             commands::overlay_show,
             commands::overlay_cancel,
+            commands::overlay_next,
             commands::overlay_confirm,
             commands::editor_draft,
             commands::editor_image,

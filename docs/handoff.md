@@ -277,9 +277,10 @@ pictures only. On an isolated Mac: copy and save a covered capture and confirm
 `press` accepts the colour WebKit really writes (it allows ±3 per channel, but
 only one colour throughout a cover). Fill the shelf with unused captures and
 check that the next one is refused before the screen freezes. Check that the
-shelf and editor never appear in a capture, that the editor opens beside the
-region on each display, and that closing either returns focus. Press ⌘Q with
-the editor open and with only the shelf open.
+shelf and editor never appear in a capture. Take, cover and copy a region with
+the keyboard alone, using Tab to change display. Check that the editor opens
+beside the region on each display, and that closing either returns focus.
+Press ⌘Q with the editor open and with only the shelf open.
 
 **Island check, not run yet.** On a Mac with a notch and on one without: it
 touches the notch or sits under the menu bar, stays out of full-screen apps,

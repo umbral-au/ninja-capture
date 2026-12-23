@@ -24,6 +24,8 @@
 - The editor opens beside the area you captured, with the five most used
   tools in view and the rest under **More**. **Keep** closes it and leaves
   the capture on the shelf.
+- A region can be chosen without a pointer: an arrow key places a frame,
+  arrows move it, Shift resizes it and Return captures.
 - Marks can be placed without a pointer: choose a tool, press Return on the
   picture, move with the arrows, resize with Shift and press Return again.
 - Before a picture leaves, Capture checks that every Redact mark is solid in

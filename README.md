@@ -31,6 +31,7 @@ for the scope of previous checks.
 | Action | How |
 | --- | --- |
 | Capture a region | `Ctrl+Shift+2` (`⌘⇧2` on macOS), the tray icon, or run `axio-capture` again |
+| Capture without a pointer · unreleased | Press an arrow key to place a frame. Arrows move it, `Shift` resizes, `Alt` goes one pixel at a time, `Tab` changes display, `Return` captures |
 | Cancel a capture | `Esc` or right-click |
 | Open an image in the editor | `axio-capture --open shot.png`, or drop a file on the editor |
 | Open the shelf | **Open shelf** in the tray menu, a shortcut you choose, or `axio-capture --shelf` |

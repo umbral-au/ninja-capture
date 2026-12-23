@@ -144,6 +144,11 @@ export function overlayCancel(): Promise<void> {
   return invoke("overlay_cancel");
 }
 
+/** Move the keyboard to the next display. */
+export function overlayNext(): Promise<void> {
+  return invoke("overlay_next");
+}
+
 export function overlayConfirm(selection: {
   monitor: number;
   x: number;
