@@ -3,20 +3,23 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { folders, leaks, project } from "./build-paths.mjs";
 
-const HOME_FOLDER = /(?:\/Users\/|\/home\/|[A-Z]:\\Users\\)[\w.-]+[/\\]/gi;
+// Set by `tauri.mjs`, and empty for a build without `--target`.
+const target = process.env.AXIO_BUILD_TARGET;
 
 function builtApps() {
   const metadata = JSON.parse(execFileSync(
-    "cargo", ["metadata", "--no-deps", "--locked", "--format-version", "1", "--manifest-path", "src-tauri/Cargo.toml"],
+    "cargo", ["metadata", "--no-deps", "--locked", "--format-version", "1", "--manifest-path", join(project, "src-tauri/Cargo.toml")],
     { encoding: "utf8" },
   ));
   const name = process.platform === "win32" ? "axio-capture.exe" : "axio-capture";
-  // Tauri names the target even when `--target` was not given and the app is
-  // in the plain folder, so look in both.
-  return [process.env.TAURI_ENV_TARGET_TRIPLE ?? "", ""]
-    .map((target) => join(metadata.target_directory, target, "release", name))
-    .filter((path, index, all) => existsSync(path) && all.indexOf(path) === index);
+  // Tauri names a target even when none was asked for and the app is in the
+  // plain folder. Without the wrapper only looking in both is safe.
+  const targets = target === undefined ? [process.env.TAURI_ENV_TARGET_TRIPLE ?? "", ""] : [target];
+  return [...new Set(targets)]
+    .map((folder) => join(metadata.target_directory, folder, "release", name))
+    .filter((path) => existsSync(path));
 }
 
 if (process.env.TAURI_ENV_DEBUG === "true") process.exit();
@@ -26,11 +29,13 @@ if (apps.length === 0) {
   process.exit(1);
 }
 for (const app of apps) {
-  const found = readFileSync(app, "latin1").match(HOME_FOLDER);
-  if (!found) continue;
+  const found = leaks(readFileSync(app), folders());
+  if (found.length === 0) continue;
   // The names stay out of the message, because build logs are public.
-  console.error(`${app.replace(homedir(), "~")} contains ${found.length} paths from a home folder.
-Build it with \`pnpm app:build\`, which leaves them out.`);
+  console.error(`${app.replace(homedir(), "~")} contains ${found.length} paths from this or another computer.
+${target === undefined
+    ? "Build it with `pnpm app:build`, which leaves them out."
+    : "Rust was told to leave them out, so look for C code or a file that is built in."}`);
   process.exitCode = 1;
 }
-if (!process.exitCode) console.log("The app contains no home folder paths.");
+if (!process.exitCode) console.log("The app contains no folder names from this computer.");
