@@ -134,8 +134,7 @@ pub fn overlay_show(window: WebviewWindow) -> Result<(), String> {
 
 #[tauri::command]
 pub fn overlay_cancel(app: AppHandle) {
-    overlay::finish(&app);
-    overlay::restore_focus(&app);
+    overlay::cancel(&app);
 }
 
 /// A selection in the overlay's own CSS-pixel space.

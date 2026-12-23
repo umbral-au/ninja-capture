@@ -10,6 +10,14 @@
 - Updates no longer discard an open capture silently. Capture downloads the
   update first. If you have a capture open by then, it warns you before
   installing. Later is the default and installs nothing.
+- Updates and moves no longer interrupt a region selection. They wait until
+  you finish or cancel it, then ask about the new capture. The shortcut does
+  nothing while a new version is being put in place.
+- Only one update, move or relaunch runs at a time. Checking for updates
+  during another one says so.
+- If you keep a capture open after an update or a move has finished,
+  **Check for updates…** offers the restart. It no longer downloads and
+  installs the same version again.
 - macOS: Move to Applications gives the same warning before it moves.
 - macOS: a copy that macOS runs from a quarantine location cannot update
   itself. Capture now says so and explains how to reinstall in Finder. It
@@ -18,7 +26,7 @@
 - macOS: after you turn on Screen Recording, Capture now notices and
   relaunches. Earlier versions kept waiting, and the next capture could
   reset the permission you had just given. The prompt also says how to
-  restart by hand.
+  restart by hand, and to save an open capture before you do.
 - macOS: if you have a capture open, the relaunch warns that it will be
   discarded and offers Later.
 - macOS: when Capture cannot check the Screen Recording permission, it asks

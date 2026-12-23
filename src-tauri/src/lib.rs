@@ -9,6 +9,7 @@ mod capture;
 mod cli;
 mod commands;
 mod discard;
+mod ending;
 mod export;
 mod handoff;
 mod hotkey;
@@ -16,6 +17,7 @@ mod install;
 mod naming;
 mod overlay;
 mod permission;
+mod selection;
 mod settings;
 mod state;
 mod tray;
@@ -106,7 +108,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = &event {
                 let state = app.state::<state::AppState>();
-                if !state.capturing.load(std::sync::atomic::Ordering::SeqCst)
+                if !state.selection.active()
                     && (app.get_webview_window(overlay::EDITOR_LABEL).is_some()
                         || state.capture.lock().is_ok_and(|capture| capture.is_some()))
                 {

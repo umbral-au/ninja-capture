@@ -128,9 +128,11 @@ Read `AGENTS.md` for the module map. The shape:
   becomes `/`, both as typed and once expanded. Automatic saves claim a name
   with `export::save_new` (exclusive create, `-2`, `-3`, ... or the next
   `%n%`), so they never replace a file; Save As still may.
+- **Ending the process** (`ending.rs`, `discard.rs`, `selection.rs`): one
+  update, move or relaunch at a time, a warning before an open capture is
+  lost, and turns between region selections and installs.
 - **Updater** (`updater.rs`), **permission** (`permission.rs`), **install**
-  (`install.rs`), **discard** (`discard.rs`), **hotkey**, **tray**, **cli**:
-  each a small file.
+  (`install.rs`), **hotkey**, **tray**, **cli**: each a small file.
 
 ## Decisions and why
 
@@ -165,16 +167,37 @@ Read `AGENTS.md` for the module map. The shape:
   a valid grant.
 - **An update, a move or a relaunch never discards a capture silently.**
   Captures and drafts live only in memory, so `discard.rs` checks for one
-  first. With one held, the prompt warns and makes Later the default button.
+  first. Updates and moves go through `discard::guard`. The permission
+  relaunch makes its own check in `grant::confirm_relaunch`. With a capture
+  held, the prompt warns and makes Later the default button.
   Without one there is no extra prompt. The dialog plugin reports Escape, the
   close button and an alert that failed to open as the last button, so the
-  last button is Cancel, never the one that discards.
+  last button is Cancel, never the one that discards. macOS gives Escape only
+  to a button with that exact title. Quit in the tray menu and macOS's own
+  Quit & Reopen end the app without this check.
+- **Selections and installs take turns.** `Selection` is free, selecting or
+  held. `discard::guard` waits for a selection to end, then holds new ones off
+  until the work is over, or for good when the process is about to end. The
+  hold is released while a question is open, so captures go on behind it, and
+  the check runs again afterwards. The updater and the move also wait before
+  they show a dialog, because losing focus resets a drag.
+- **One ending at a time, and claiming it never waits.** An update, a move and
+  a relaunch each claim `Endings` once the user accepts, and are refused if
+  another has it. The permission relaunch runs inside a capture, before its
+  selection has ended. If it waited for an update that waits for that
+  selection, both would hang. It says that the update or move is in progress
+  instead, and the watch for the grant tries again. The claim and the hold are
+  released on every way out except the one that ends the process.
+- **Installed but not restarted is remembered.** `Endings` keeps what was
+  installed. Until the restart, every update check offers only that restart.
+  A move restarts into the copy in Applications, also when the permission
+  relaunch is what triggers it. The background check waits its usual six hours
+  before it asks.
 - **An update downloads first and installs second.** The check for a held
   capture sits between them, because a capture can arrive during the download
   and the Windows updater ends the process as it installs. Later drops the
-  download, and the next check offers the update again. A capture that
-  arrives while an update installs or a move copies is asked about before the
-  restart.
+  download, and the next check offers the update again. An image opened while
+  an update installs or a move copies is asked about before the restart.
 - **Move to Applications swaps, never deletes first.** The copy is made
   beside the target and renamed into place once complete. A quarantined copy
   runs from an App Translocation mount of itself and is judged by the bundle
@@ -220,6 +243,13 @@ an update, a move or a relaunch, and a failed rollback have unit tests for
 their decisions and text. None has been seen in a signed build with Gatekeeper
 on, or on Windows or Linux. Check there that Return, Escape and the close
 button all keep the capture.
+
+The turns between selections and installs, the refusal of overlapping
+attempts and the restart offered after Later are also covered by unit tests
+only. On an isolated host, accept an update and keep a selection open past the
+end of the download. Check that no dialog appears until it ends, and that
+Later keeps the new capture. Close an overlay with Alt+F4 on Windows and take
+another capture.
 
 Not run anywhere: the Windows and Linux installers. Wayland is the least
 certain (portal capture, GlobalShortcuts portal for the hotkey).

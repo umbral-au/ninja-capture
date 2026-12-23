@@ -12,10 +12,9 @@
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use std::sync::atomic::AtomicBool;
     use std::time::Duration;
 
-    use tauri::AppHandle;
+    use tauri::{AppHandle, Manager};
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
     #[link(name = "CoreGraphics", kind = "framework")]
@@ -26,6 +25,8 @@ mod mac {
 
     use super::grant::{self, Probe, Prompt, Step};
     use crate::discard;
+    use crate::ending::{self, Blocker};
+    use crate::state::AppState;
 
     const WATCH_SECONDS: u32 = 5 * 60;
 
@@ -80,7 +81,16 @@ mod mac {
         match step {
             Step::Capture => return Ok(()),
             Step::Relaunch => {
-                relaunch(app);
+                if let Some(task) = grant::cut_short_by(&relaunch(app)) {
+                    app.dialog()
+                        .message(format!(
+                            "Screen Recording is on, and Axio Capture has to relaunch to apply \
+                             it.\n\n{}",
+                            ending::busy(task)
+                        ))
+                        .title("Permission granted")
+                        .blocking_show();
+                }
                 return Err(());
             }
             Step::Ask => reset_own_entry(app),
@@ -114,19 +124,20 @@ mod mac {
         let app = app.clone();
         std::thread::spawn(move || {
             let pause = || std::thread::sleep(Duration::from_secs(1));
-            if grant::watch(ask_fresh_process, pause, WATCH_SECONDS) {
-                relaunch(&app);
-            }
+            let state = app.state::<AppState>();
+            let attempt = || grant::relaunch_from_watch(&state, || relaunch(&app));
+            grant::watch(ask_fresh_process, attempt, pause, WATCH_SECONDS);
         });
         Err(())
     }
 
     /// A relaunch is the only way a running process picks the grant up.
-    fn relaunch(app: &AppHandle) {
-        static PROMPTING: AtomicBool = AtomicBool::new(false);
-        if grant::confirm_relaunch(&PROMPTING, || holds_capture(app), |prompt| ask(app, prompt)) {
-            app.restart();
+    fn relaunch(app: &AppHandle) -> Result<bool, Blocker> {
+        let confirmed = grant::confirm_relaunch(&app.state(), |prompt| ask(app, prompt));
+        if confirmed == Ok(true) {
+            ending::finish(app);
         }
+        confirmed
     }
 
     fn ask(app: &AppHandle, prompt: &Prompt) -> bool {
@@ -158,7 +169,8 @@ mod mac {
 
 #[cfg(any(target_os = "macos", test))]
 mod grant {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use crate::ending::{Blocker, Task};
+    use crate::state::AppState;
 
     #[derive(Debug, PartialEq)]
     pub enum Step {
@@ -203,14 +215,15 @@ mod grant {
         }
     }
 
-    /// Why capture cannot start and what to do about it.
+    /// Why capture cannot start and what to do about it. The advice to save an
+    /// open capture comes before any step that quits the app.
     pub fn explain(unsure: bool, holds_capture: bool) -> String {
         let (reason, turn_on) = if unsure {
             (
                 "Axio Capture could not check its Screen Recording permission and has left the \
-                 setting alone. If it is already on, choose Quit from the menu bar icon and open \
-                 Axio Capture again.",
-                "If it is off, turn on Axio Capture",
+                 setting alone.",
+                "If it is already on, choose Quit from the menu bar icon and open Axio Capture \
+                 again. If it is off, turn on Axio Capture",
             )
         } else {
             (
@@ -225,9 +238,9 @@ mod grant {
             ""
         };
         format!(
-            "{reason}\n\n{turn_on} in the Screen Recording list. If macOS offers Quit & Reopen, \
-             choose it. Otherwise Axio Capture relaunches itself within a few seconds; if it \
-             does not, choose Quit from its menu bar icon and open it again.{draft}"
+            "{reason}{draft}\n\n{turn_on} in the Screen Recording list. If macOS offers Quit & \
+             Reopen, choose it. Otherwise Axio Capture relaunches itself within a few seconds; if \
+             it does not, choose Quit from its menu bar icon and open it again."
         )
     }
 
@@ -255,35 +268,59 @@ mod grant {
         }
     }
 
-    /// Whether to relaunch now. The watch and a new capture attempt can both
-    /// see the grant, so only one prompt is up at a time; declining it lets a
-    /// later attempt ask again.
+    /// Whether to relaunch now, or what else is ending the process. The watch
+    /// and a new capture attempt can both see the grant, so only one prompt is
+    /// up at a time; declining it lets a later attempt ask again.
+    ///
+    /// Never waits. A capture attempt gets here before its selection has ended,
+    /// and an update or a move may be waiting for exactly that.
     pub fn confirm_relaunch(
-        prompting: &AtomicBool,
-        holds_capture: impl Fn() -> bool,
+        state: &AppState,
         ask: impl Fn(&Prompt) -> bool,
-    ) -> bool {
-        if prompting.swap(true, Ordering::SeqCst) {
-            return false;
-        }
+    ) -> Result<bool, Blocker> {
+        let claim = state.endings.claim(Task::Relaunch)?;
+        let holds_capture = || state.held_capture().is_some();
         loop {
             let prompt = relaunch_prompt(holds_capture());
             if !ask(&prompt) {
-                prompting.store(false, Ordering::SeqCst);
-                return false;
+                return Ok(false);
             }
             // An image opened while the plain prompt was up still needs the warning.
             if prompt.can_wait || !holds_capture() {
-                return true;
+                std::mem::forget(claim);
+                return Ok(true);
             }
         }
     }
 
-    /// Pause, then probe, up to `limit` times; true once a probe sees the grant.
-    pub fn watch(mut probe: impl FnMut() -> Probe, mut pause: impl FnMut(), limit: u32) -> bool {
+    /// The update or move that a relaunch would have cut short.
+    pub fn cut_short_by(relaunch: &Result<bool, Blocker>) -> Option<Task> {
+        match relaunch {
+            Err(Blocker::Running(task @ (Task::Update | Task::Move))) => Some(*task),
+            _ => None,
+        }
+    }
+
+    /// Whether the watch is over. It goes on while a selection, an update or a
+    /// move is in progress, and tries again after it.
+    pub fn relaunch_from_watch(
+        state: &AppState,
+        relaunch: impl FnOnce() -> Result<bool, Blocker>,
+    ) -> bool {
+        !state.selection.active() && cut_short_by(&relaunch()).is_none()
+    }
+
+    /// Pause, then probe, up to `limit` times, until a probe sees the grant and
+    /// `attempt` settles the relaunch.
+    pub fn watch(
+        mut probe: impl FnMut() -> Probe,
+        mut attempt: impl FnMut() -> bool,
+        mut pause: impl FnMut(),
+        limit: u32,
+    ) -> bool {
         for _ in 0..limit {
             pause();
-            if probe() == Probe::Granted {
+            if probe() == Probe::Granted && attempt() {
                 return true;
             }
         }
@@ -292,7 +329,17 @@ mod grant {
 
     #[cfg(test)]
     mod tests {
+        use std::cell::Cell;
+        use std::time::Duration;
+
         use super::*;
+        use crate::discard::Outcome;
+        use crate::ending::{Installed, install};
+        use crate::state::Capture;
+
+        fn open_image(state: &AppState) {
+            *state.capture.lock().unwrap() = Some(Capture::new(vec![1]));
+        }
 
         #[test]
         fn a_grant_this_process_can_see_goes_straight_to_capture() {
@@ -339,7 +386,10 @@ mod grant {
         fn the_explanation_warns_about_an_open_capture_before_the_user_quits() {
             assert!(!explain(false, false).contains("only in memory"));
             for unsure in [false, true] {
-                assert!(explain(unsure, true).contains("only in memory"));
+                let message = explain(unsure, true);
+                let save = message.find("First copy or save the capture").unwrap();
+                let quit = message.find("Quit").unwrap();
+                assert!(save < quit, "{message}");
             }
         }
 
@@ -355,45 +405,107 @@ mod grant {
 
         #[test]
         fn choosing_later_lets_the_next_attempt_ask_again() {
-            let prompting = AtomicBool::new(false);
-            assert!(!confirm_relaunch(&prompting, || true, |_| false));
-            assert!(confirm_relaunch(&prompting, || true, |_| true));
+            let state = AppState::default();
+            open_image(&state);
+            assert_eq!(confirm_relaunch(&state, |_| false), Ok(false));
+            assert_eq!(confirm_relaunch(&state, |_| true), Ok(true));
         }
 
         #[test]
         fn a_second_attempt_does_not_stack_another_prompt() {
-            let prompting = AtomicBool::new(false);
-            let relaunching = confirm_relaunch(
-                &prompting,
-                || true,
-                |_| {
-                    assert!(!confirm_relaunch(
-                        &prompting,
-                        || true,
-                        |_| panic!("already asking")
-                    ));
-                    true
-                },
-            );
-            assert!(relaunching);
+            let state = AppState::default();
+            open_image(&state);
+            let relaunching = confirm_relaunch(&state, |_| {
+                let second = confirm_relaunch(&state, |_| panic!("already asking"));
+                assert_eq!(second, Err(Blocker::Running(Task::Relaunch)));
+                assert_eq!(cut_short_by(&second), None, "the first prompt is enough");
+                true
+            });
+            assert_eq!(relaunching, Ok(true));
         }
 
         #[test]
         fn a_capture_opened_behind_the_plain_prompt_still_gets_the_warning() {
-            let prompting = AtomicBool::new(false);
-            let held = AtomicBool::new(false);
-            let warned = AtomicBool::new(false);
-            let relaunching = confirm_relaunch(
-                &prompting,
-                || held.load(Ordering::SeqCst),
-                |prompt| {
-                    held.store(true, Ordering::SeqCst);
-                    warned.store(prompt.can_wait, Ordering::SeqCst);
-                    !prompt.can_wait
+            let state = AppState::default();
+            let warned = Cell::new(false);
+            let relaunching = confirm_relaunch(&state, |prompt| {
+                open_image(&state);
+                warned.set(prompt.can_wait);
+                !prompt.can_wait
+            });
+            assert!(warned.get());
+            assert_eq!(relaunching, Ok(false));
+        }
+
+        /// The capture that finds the grant has not ended its selection yet, and
+        /// the update waits for that. Waiting for the update here would hang both.
+        #[test]
+        fn a_relaunch_from_a_capture_does_not_wait_for_an_update_that_waits_for_it() {
+            let state = AppState::default();
+            assert!(state.selection.begin());
+            let claim = state.endings.claim(Task::Update).unwrap();
+            std::thread::scope(|scope| {
+                let update = scope.spawn(|| {
+                    install(
+                        &state,
+                        claim,
+                        || Ok::<_, String>(()),
+                        |_| panic!("nothing to lose"),
+                        |()| {
+                            assert!(!state.selection.active(), "it was still in progress");
+                            Ok(Installed::Update {
+                                version: "0.3.0".into(),
+                            })
+                        },
+                    )
+                });
+                std::thread::sleep(Duration::from_millis(100));
+                let relaunch = confirm_relaunch(&state, |_| panic!("the update is running"));
+                assert_eq!(cut_short_by(&relaunch), Some(Task::Update));
+                // `begin_capture` then gives up and ends the selection.
+                state.selection.end();
+                assert_eq!(update.join().unwrap(), Ok(Outcome::Finished));
+            });
+        }
+
+        #[test]
+        fn a_relaunch_can_be_claimed_while_its_own_capture_is_in_progress() {
+            let state = AppState::default();
+            assert!(state.selection.begin());
+            assert_eq!(confirm_relaunch(&state, |_| true), Ok(true));
+        }
+
+        #[test]
+        fn the_watch_tries_again_after_an_update_and_after_a_selection() {
+            let state = AppState::default();
+            let update = Cell::new(Some(state.endings.claim(Task::Update).unwrap()));
+            let mut pauses = 0;
+            let asked = Cell::new(0);
+            let settled = watch(
+                || Probe::Granted,
+                || {
+                    relaunch_from_watch(&state, || {
+                        confirm_relaunch(&state, |_| {
+                            asked.set(asked.get() + 1);
+                            false
+                        })
+                    })
                 },
+                || {
+                    pauses += 1;
+                    match pauses {
+                        2 => {
+                            drop(update.take());
+                            assert!(state.selection.begin());
+                        }
+                        3 => state.selection.end(),
+                        _ => {}
+                    }
+                },
+                10,
             );
-            assert!(warned.load(Ordering::SeqCst));
-            assert!(!relaunching);
+            assert!(settled);
+            assert_eq!((pauses, asked.get()), (3, 1));
         }
 
         #[test]
@@ -401,7 +513,12 @@ mod grant {
             use Probe::{Denied, Granted, Unknown};
             let mut answers = [Denied, Unknown, Granted, Granted].into_iter();
             let mut pauses = 0;
-            assert!(watch(|| answers.next().unwrap(), || pauses += 1, 10));
+            assert!(watch(
+                || answers.next().unwrap(),
+                || true,
+                || pauses += 1,
+                10
+            ));
             assert_eq!(pauses, 3);
         }
 
@@ -413,6 +530,7 @@ mod grant {
                     probes += 1;
                     Probe::Denied
                 },
+                || panic!("there is no grant to relaunch for"),
                 || {},
                 5,
             );

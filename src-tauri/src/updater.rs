@@ -4,30 +4,34 @@
 
 use std::time::Duration;
 
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_updater::UpdaterExt;
 
 use crate::discard::{self, Outcome, Prompt, Stage};
+use crate::ending::{self, Blocker, Installed, Task};
+use crate::state::AppState;
 
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(20);
 const RECHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 const DOWNLOAD_PAGE: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases/latest");
 
 /// Background checks: a first one shortly after launch, then every six hours.
-/// Quiet unless an update exists. Debug builds never check on their own.
+/// Quiet unless there is an update to install or to restart for. Debug builds
+/// never check on their own.
 pub fn schedule(app: AppHandle) {
     if cfg!(debug_assertions) {
         return;
     }
     std::thread::spawn(move || {
-        std::thread::sleep(FIRST_CHECK_DELAY);
+        let state = app.state::<AppState>();
+        // After a move the user kept open, asking again at once would nag.
+        std::thread::sleep(match state.endings.installed() {
+            Some(_) => RECHECK_EVERY,
+            None => FIRST_CHECK_DELAY,
+        });
         loop {
-            if app
-                .state::<crate::state::AppState>()
-                .settings()
-                .check_updates
-            {
+            if state.settings().check_updates {
                 run(&app, false);
             }
             std::thread::sleep(RECHECK_EVERY);
@@ -41,7 +45,16 @@ pub fn check_now(app: AppHandle) {
 }
 
 fn run(app: &AppHandle, interactive: bool) {
-    match tauri::async_runtime::block_on(find(app)) {
+    let state = app.state::<AppState>();
+    if let Some(blocker) = state.endings.blocker() {
+        if interactive || matches!(blocker, Blocker::Installed(_)) {
+            ending::explain(app, blocker);
+        }
+        return;
+    }
+    let found = tauri::async_runtime::block_on(find(app));
+    state.selection.wait();
+    match found {
         Ok(Some(update)) if crate::install::can_update_in_place() => offer(app, update),
         Ok(Some(update)) => explain_reinstall(app, &update),
         Ok(None) => {
@@ -101,17 +114,27 @@ fn offer(app: &AppHandle, update: tauri_plugin_updater::Update) {
         return;
     }
 
-    let result = download_then_install(
+    let state = app.state::<AppState>();
+    let claim = match state.endings.claim(Task::Update) {
+        Ok(claim) => claim,
+        Err(blocker) => return ending::explain(app, blocker),
+    };
+    let result = ending::install(
+        &state,
+        claim,
         || tauri::async_runtime::block_on(update.download(|_, _| {}, || {})),
-        || discard::held(app),
         |stage| discard::ask(app, discard_prompt(stage, &update.version)),
-        |bytes| update.install(bytes),
+        |bytes| {
+            update.install(bytes)?;
+            Ok(installed(&update.version))
+        },
     );
     match result {
-        Ok(Outcome::Finished) => app.restart(),
+        Ok(Outcome::Finished) => ending::finish(app),
         Ok(Outcome::Declined | Outcome::Kept) => {}
         Err(error) => {
             eprintln!("axio-capture: update install: {error}");
+            state.selection.wait();
             app.dialog()
                 .message(format!("The update could not be installed.\n\n{error}"))
                 .title("Update failed")
@@ -121,18 +144,10 @@ fn offer(app: &AppHandle, update: tauri_plugin_updater::Update) {
     }
 }
 
-use tauri::Manager as _;
-
-/// Look for a capture only once the download is done, which can take minutes
-/// in which the user takes one.
-fn download_then_install<T, E>(
-    download: impl FnOnce() -> Result<T, E>,
-    held: impl Fn() -> Option<u64>,
-    ask: impl Fn(Stage) -> bool,
-    install: impl FnOnce(T) -> Result<(), E>,
-) -> Result<Outcome, E> {
-    let update = download()?;
-    discard::guard(held, ask, || install(update))
+fn installed(version: &str) -> Installed {
+    Installed::Update {
+        version: version.into(),
+    }
 }
 
 fn discard_prompt(stage: Stage, version: &str) -> Prompt {
@@ -148,15 +163,7 @@ fn discard_prompt(stage: Stage, version: &str) -> Prompt {
             ),
             proceed: "Discard and update",
         },
-        Stage::After => Prompt {
-            title: "Save your capture before restarting?",
-            message: format!(
-                "Version {version} is installed and opens the next time Axio Capture starts. \
-                 Restarting now discards the capture you have just taken.\n\n\
-                 Choose Later to copy or save it first, then quit and open Axio Capture again."
-            ),
-            proceed: "Discard and restart",
-        },
+        Stage::After => installed(version).discard_prompt(),
     }
 }
 
@@ -204,22 +211,36 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
-    use crate::state::{AppState, Capture};
+    use crate::state::Capture;
 
     fn take_capture(state: &AppState) {
         *state.capture.lock().unwrap() = Some(Capture::new(vec![1]));
+    }
+
+    /// `offer` once the user accepted, with the network and the bundle faked.
+    fn update<T>(
+        state: &AppState,
+        download: impl FnOnce() -> Result<T, String>,
+        ask: impl Fn(Stage) -> bool,
+        install: impl FnOnce(T) -> Result<(), String>,
+    ) -> Result<Outcome, String> {
+        let claim = state.endings.claim(Task::Update).unwrap();
+        ending::install(state, claim, download, ask, |update| {
+            install(update)?;
+            Ok(installed("0.3.0"))
+        })
     }
 
     #[test]
     fn a_capture_taken_during_the_download_is_kept_and_nothing_is_installed() {
         let state = AppState::default();
         let asked = Cell::new(0);
-        let outcome = download_then_install(
-            || -> Result<_, String> {
+        let outcome = update(
+            &state,
+            || {
                 take_capture(&state);
                 Ok("update")
             },
-            || state.held_capture(),
             |stage| {
                 assert_eq!(stage, Stage::Before);
                 asked.set(asked.get() + 1);
@@ -236,9 +257,9 @@ mod tests {
     fn an_update_without_a_capture_installs_without_another_prompt() {
         let state = AppState::default();
         let installed = Cell::new(None);
-        let outcome = download_then_install(
-            || -> Result<_, String> { Ok("update") },
-            || state.held_capture(),
+        let outcome = update(
+            &state,
+            || Ok("update"),
             |_| panic!("nothing to lose"),
             |update| {
                 installed.set(Some(update));
@@ -253,23 +274,49 @@ mod tests {
     fn a_failed_download_neither_asks_nor_installs() {
         let state = AppState::default();
         take_capture(&state);
-        let outcome = download_then_install(
-            || Err::<(), _>("bad signature"),
-            || state.held_capture(),
+        let outcome = update(
+            &state,
+            || Err::<(), _>("bad signature".into()),
             |_| panic!("there is nothing to install"),
             |()| panic!("there is nothing to install"),
         );
-        assert_eq!(outcome, Err("bad signature"));
+        assert_eq!(outcome, Err("bad signature".into()));
+    }
+
+    #[test]
+    fn a_selection_begun_during_the_download_is_finished_before_installing() {
+        let state = AppState::default();
+        std::thread::scope(|scope| {
+            let outcome = update(
+                &state,
+                || {
+                    assert!(state.selection.begin());
+                    scope.spawn(|| {
+                        std::thread::sleep(Duration::from_millis(100));
+                        take_capture(&state);
+                        state.selection.end();
+                    });
+                    Ok(())
+                },
+                |stage| {
+                    assert_eq!(stage, Stage::Before);
+                    false
+                },
+                |()| panic!("the user chose Later"),
+            );
+            assert_eq!(outcome, Ok(Outcome::Declined));
+        });
+        assert!(state.held_capture().is_some());
     }
 
     /// Installing can wait on an administrator password, and does not end the
-    /// process on macOS or Linux.
+    /// process on macOS or Linux. An image can still be opened meanwhile.
     #[test]
-    fn a_capture_taken_while_installing_holds_off_the_restart() {
+    fn a_capture_opened_while_installing_holds_off_the_restart() {
         let state = AppState::default();
-        let outcome = download_then_install(
-            || -> Result<_, String> { Ok(()) },
-            || state.held_capture(),
+        let outcome = update(
+            &state,
+            || Ok(()),
             |stage| {
                 assert_eq!(stage, Stage::After);
                 false
@@ -280,6 +327,11 @@ mod tests {
             },
         );
         assert_eq!(outcome, Ok(Outcome::Kept));
+        assert_eq!(
+            state.endings.blocker(),
+            Some(Blocker::Installed(installed("0.3.0"))),
+            "the next check offers the restart, not the update"
+        );
     }
 
     #[test]
