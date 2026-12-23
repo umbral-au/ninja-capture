@@ -214,6 +214,15 @@ Read `AGENTS.md` for the module map. The shape:
   `Shelf::at_risk` is `None` once everything is copied, saved or let go, and
   otherwise a number that rises when there is more to lose. A person who
   agreed to lose what was there is asked again only if something was added.
+- **On Linux a copy ends with this process.** X11 keeps no clipboard of its own,
+  so `export::serving` is true until another program copies. Until then the
+  last copied capture counts as something to lose unless the same picture was
+  saved. It still makes way for new captures like any other used one.
+- **Windows are built outside other handlers.** Tauri documents a hang on
+  Windows when a plain command or an event handler builds one, and the shortcut
+  plugin holds its lock while it calls us. Edit on the shelf is an `async`
+  command, and the shelf shortcut and a second launch each start a thread.
+  This is from reading the sources; nobody has run it on Windows.
 - **New settings stay out of `settings.json`.** 0.2.1 replaces that file with
   defaults when it meets a value it does not know, so somebody going back
   would lose their shortcut and folder.
@@ -293,6 +302,12 @@ untouched capture, open Settings from the tray, close the window and check that
 Quit still warns. With two displays, check that the overlay under the pointer
 takes the keyboard, that the other one appears without taking it, and that a
 frame placed at once stays.
+
+On Windows: with the editor closed, choose Edit on the shelf. Press the shelf
+shortcut twice quickly. Start Capture a second time with `--shelf` and with
+`--open` while no window is open. None of these may freeze the app. On Linux:
+copy a capture, choose Quit before pasting and check that it warns. Then copy
+something in another program and check that Quit no longer does.
 
 **Island check, not run yet.** On a Mac with a notch and on one without: it
 touches the notch or sits under the menu bar, stays out of full-screen apps,

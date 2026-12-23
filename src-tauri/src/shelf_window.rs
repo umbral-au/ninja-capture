@@ -243,15 +243,12 @@ pub async fn shelf_save(app: AppHandle, window: WebviewWindow, id: u64) -> Resul
     Ok(path)
 }
 
+/// Async, because a plain command runs inside the page's own call. On Windows
+/// a window built there hangs the app.
 #[tauri::command]
-pub fn shelf_edit(
-    app: AppHandle,
-    window: WebviewWindow,
-    state: State<'_, AppState>,
-    id: u64,
-) -> Result<(), String> {
+pub async fn shelf_edit(app: AppHandle, window: WebviewWindow, id: u64) -> Result<(), String> {
     shelf_only(&window)?;
-    state.shelf().open(id)?;
+    app.state::<AppState>().shelf().open(id)?;
     overlay::show_editor(&app);
     window.destroy().map_err(|e| e.to_string())
 }
@@ -325,6 +322,13 @@ mod tests {
         state.shelf().close(id, true, 1);
         state.shelf().remove(id).unwrap();
         assert_eq!(finished(&state, id).err().as_deref(), Some(shelf::GONE));
+    }
+
+    /// Only the signature can be checked without a window.
+    #[test]
+    fn the_editor_is_never_opened_inside_the_page_s_own_call() {
+        fn runs_later<F: Future>(_: fn(AppHandle, WebviewWindow, u64) -> F) {}
+        runs_later(shelf_edit);
     }
 
     #[test]

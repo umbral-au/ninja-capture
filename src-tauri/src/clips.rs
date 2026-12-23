@@ -540,6 +540,23 @@ pub mod tests {
         assert_eq!(Fake::new("words").skipped(&["Note", "Mail"]), None);
     }
 
+    /// Their names follow the language of the system.
+    #[test]
+    fn apples_password_apps_are_skipped_in_every_language() {
+        let skip = crate::toolkit::Toolkit::default().clipboard_skip;
+        let skip: Vec<_> = skip.iter().map(String::as_str).collect();
+        for app in [
+            ("Passwords", "com.apple.Passwords"),
+            ("Passwörter", "com.apple.Passwords"),
+            ("Trousseaux d’accès", "com.apple.keychainaccess"),
+        ] {
+            let mut board = Fake::new("correct horse battery staple");
+            board.app = Some(app);
+            assert_eq!(board.skipped(&skip), Some(Skip::App), "{}", app.0);
+            assert!(!board.was_read(), "{}", app.0);
+        }
+    }
+
     #[test]
     fn switching_away_after_copying_does_not_hide_a_listed_app() {
         let board = Fake::new("words");

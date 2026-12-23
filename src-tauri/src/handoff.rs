@@ -7,7 +7,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub fn export(picture: &Final, directory: &Path) -> Result<PathBuf> {
+pub struct Attachment {
+    pub manifest: PathBuf,
+    pub picture: PathBuf,
+}
+
+pub fn export(picture: &Final, directory: &Path) -> Result<Attachment> {
     let png = picture.png();
     ensure!(
         png.len() <= 32 * 1024 * 1024 && png.starts_with(b"\x89PNG\r\n\x1a\n"),
@@ -57,5 +62,30 @@ pub fn export(picture: &Final, directory: &Path) -> Result<PathBuf> {
         }
         Err(e) => return Err(e.into()),
     }
-    Ok(manifest)
+    Ok(Attachment {
+        manifest,
+        picture: path,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::picture::tests::covered;
+
+    #[test]
+    fn an_attachment_says_where_its_picture_and_its_manifest_are() {
+        let folder =
+            std::env::temp_dir().join(format!("axio-handoff-{}", crate::naming::random_suffix()));
+        let attachment = export(&Final::fixture(&covered()), &folder).unwrap();
+        let picture = std::fs::read(&attachment.picture);
+        let manifest = std::fs::read(&attachment.manifest);
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(picture.unwrap(), covered());
+        let manifest: serde_json::Value = serde_json::from_slice(&manifest.unwrap()).unwrap();
+        assert_eq!(
+            manifest["file"].as_str(),
+            attachment.picture.file_name().unwrap().to_str()
+        );
+    }
 }

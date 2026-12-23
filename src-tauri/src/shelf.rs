@@ -22,6 +22,15 @@ pub const CHANGED: &str = "The marks changed since this picture was made.";
 pub const UNFINISHED: &str = "Open this capture in the editor first, so its marks are in the \
                               picture.";
 
+/// Why ending the process loses something, to finish a warning with. See
+/// `export::serving` for Linux.
+pub const AT_RISK: &str = if cfg!(target_os = "linux") {
+    "at least one is pinned, has not been copied or saved, or is only on the clipboard, which \
+     empties when Axio Capture ends."
+} else {
+    "at least one is pinned or has not been copied or saved."
+};
+
 /// The wall clock, so a night asleep counts towards `KEEP_MS`.
 pub fn now() -> u64 {
     SystemTime::now()
@@ -56,6 +65,8 @@ pub struct Item {
     /// `draft` flattened and checked. `None` until the editor has sent it.
     finished: Option<Final>,
     pub exports: Exports,
+    /// The marks it was last saved with.
+    saved: Option<Edition>,
     pub pinned: bool,
     /// Somebody asked to keep it, so only copying or saving settles it.
     kept: bool,
@@ -77,6 +88,7 @@ impl Item {
             draft: None,
             finished: None,
             exports: Exports::default(),
+            saved: None,
             pinned: false,
             kept: false,
             settled: None,
@@ -142,6 +154,8 @@ pub struct Shelf {
     items: Vec<Item>,
     /// The one in the editor. It never leaves by itself.
     open: Option<u64>,
+    /// The one that was copied last.
+    copied: Option<u64>,
     /// Rises whenever there is more to lose than before.
     work: u64,
 }
@@ -164,11 +178,16 @@ impl Shelf {
     }
 
     /// Changes whenever more work could be lost, and is `None` when nothing
-    /// could. Pinned captures count, because somebody asked to keep them.
-    pub fn at_risk(&self) -> Option<u64> {
+    /// could. Pinned captures count, because somebody asked to keep them. So
+    /// does the last copy while this process is `serving` it, unless the same
+    /// picture was saved.
+    pub fn at_risk(&self, serving: bool) -> Option<u64> {
+        let only_copied = |item: &Item| {
+            serving && self.copied == Some(item.id) && item.saved != Some(item.edition())
+        };
         self.items
             .iter()
-            .any(|item| !item.used() || item.pinned)
+            .any(|item| !item.used() || item.pinned || only_copied(item))
             .then_some(self.work)
     }
 
@@ -271,12 +290,19 @@ impl Shelf {
         self.finish(id, draft, pressed).map(drop)
     }
 
-    /// A copy left the app, whatever becomes of the capture.
-    pub fn left(&mut self, id: u64, export: Export) {
+    /// A copy with the marks of `edition` left the app, whatever becomes of
+    /// the capture.
+    pub fn left(&mut self, id: u64, edition: Edition, export: Export) {
         let Ok(item) = self.item(id) else { return };
         match export {
-            Export::Clipboard => item.exports.clipboard = true,
-            Export::File(path) => item.exports.files.push(path),
+            Export::Clipboard => {
+                item.exports.clipboard = true;
+                self.copied = Some(id);
+            }
+            Export::File(path) => {
+                item.exports.files.push(path);
+                item.saved = Some(edition);
+            }
         }
     }
 
@@ -291,7 +317,7 @@ impl Shelf {
 
     /// It was copied or saved with the marks of `edition`.
     pub fn exported(&mut self, id: u64, edition: Edition, export: Export, now: u64) {
-        self.left(id, export);
+        self.left(id, edition, export);
         self.settle(id, edition, now);
     }
 
@@ -504,7 +530,7 @@ mod tests {
         shelf.open(kept).unwrap();
         shelf.close(kept, false, NOW);
         assert!(!shelf.get(kept).unwrap().used());
-        assert!(shelf.at_risk().is_some(), "quitting still warns");
+        assert!(shelf.at_risk(false).is_some(), "quitting still warns");
         shelf.expire(NOW + KEEP_MS * 2);
         while shelf.has_room(NOW) {
             unused(&mut shelf, NOW);
@@ -560,40 +586,62 @@ mod tests {
             let item = shelf.get(id).unwrap();
             assert!(!item.used(), "the copy has no {marks}");
             assert!(item.exports.clipboard, "but it did leave");
-            assert!(shelf.at_risk().is_some());
+            assert!(shelf.at_risk(false).is_some());
         }
         export(&mut shelf, id, Export::Clipboard, NOW);
-        assert_eq!(shelf.at_risk(), None);
+        assert_eq!(shelf.at_risk(false), None);
     }
 
     #[test]
     fn marks_added_after_copying_are_work_again() {
         let mut shelf = Shelf::default();
         let id = shelf.add(vec![1], NOW);
-        assert!(shelf.at_risk().is_some());
+        assert!(shelf.at_risk(false).is_some());
         export(&mut shelf, id, Export::Clipboard, NOW);
-        assert_eq!(shelf.at_risk(), None);
+        assert_eq!(shelf.at_risk(false), None);
         shelf.mark(id, Some("arrow".into())).unwrap();
-        assert!(shelf.at_risk().is_some());
+        assert!(shelf.at_risk(false).is_some());
         export(&mut shelf, id, Export::Clipboard, NOW);
         shelf.mark(id, Some("arrow".into())).unwrap();
-        assert_eq!(shelf.at_risk(), None, "nothing changed since");
+        assert_eq!(shelf.at_risk(false), None, "nothing changed since");
         shelf.toggle_pin(id).unwrap();
-        assert!(shelf.at_risk().is_some(), "somebody asked to keep it");
+        assert!(shelf.at_risk(false).is_some(), "somebody asked to keep it");
+    }
+
+    #[test]
+    fn a_copy_this_process_still_serves_is_lost_with_it_unless_it_was_saved() {
+        let mut shelf = Shelf::default();
+        let file = || Export::File("/captures/one.png".into());
+        let id = shelf.add(vec![1], NOW);
+        export(&mut shelf, id, Export::Clipboard, NOW);
+        assert_eq!(shelf.at_risk(false), None);
+        assert!(shelf.at_risk(true).is_some());
+        assert!(shelf.has_room(NOW), "it still makes way for others");
+        export(&mut shelf, id, file(), NOW);
+        assert_eq!(shelf.at_risk(true), None);
+
+        shelf.mark(id, Some("arrow".into())).unwrap();
+        export(&mut shelf, id, Export::Clipboard, NOW);
+        assert!(shelf.at_risk(true).is_some(), "the file has no arrow");
+
+        let next = shelf.add(vec![1], NOW);
+        export(&mut shelf, next, file(), NOW);
+        export(&mut shelf, next, Export::Clipboard, NOW);
+        assert_eq!(shelf.at_risk(true), None, "the first copy was replaced");
     }
 
     #[test]
     fn the_risk_changes_only_when_there_is_more_to_lose() {
         let mut shelf = Shelf::default();
-        assert_eq!(shelf.at_risk(), None);
+        assert_eq!(shelf.at_risk(false), None);
         let first = unused(&mut shelf, NOW);
         unused(&mut shelf, NOW);
-        let agreed = shelf.at_risk();
+        let agreed = shelf.at_risk(false);
         export(&mut shelf, first, Export::Clipboard, NOW);
         shelf.remove(first).unwrap();
-        assert_eq!(shelf.at_risk(), agreed);
+        assert_eq!(shelf.at_risk(false), agreed);
         unused(&mut shelf, NOW);
-        assert_ne!(shelf.at_risk(), agreed);
+        assert_ne!(shelf.at_risk(false), agreed);
     }
 
     #[test]

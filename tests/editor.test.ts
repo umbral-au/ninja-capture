@@ -73,7 +73,7 @@ beforeEach(() => { vi.mocked(ipc.exportPng).mockReset(); vi.mocked(ipc.setSettin
 
 test("attachment result renders a literal path and reveal uses the native action", async () => {
   const path = '/captures/<img src=x onerror=alert(1)>.axio-capture.json';
-  vi.mocked(ipc.exportPng).mockResolvedValue({ action: "handoff", path });
+  vi.mocked(ipc.exportPng).mockResolvedValue({ action: "handoff", path, picture: "/captures/one.png" });
   click("handoff");
   await vi.waitFor(() => expect(status()).toContain("Attachment ready"));
   expect(ipc.exportPng).toHaveBeenCalledWith(expect.any(Blob), "handoff", 1, null);
@@ -90,13 +90,13 @@ test("an in-flight export suppresses duplicate actions and unlocks after failure
   await vi.waitFor(() => expect(ipc.exportPng).toHaveBeenCalledTimes(1));
   reject(new Error("Disk full"));
   await vi.waitFor(() => expect(status()).toBe("Failed: Error: Disk full"));
-  vi.mocked(ipc.exportPng).mockResolvedValue({ action: "copy", path: null }); click("copy");
+  vi.mocked(ipc.exportPng).mockResolvedValue({ action: "copy", path: null, picture: null }); click("copy");
   await vi.waitFor(() => expect(status()).toBe("Copied to clipboard"));
   expect(ipc.exportPng).toHaveBeenCalledTimes(2);
 });
 
 test("cancelled save does not present a success path", async () => {
-  vi.mocked(ipc.exportPng).mockResolvedValue({ action: "cancelled", path: null }); click("save-as");
+  vi.mocked(ipc.exportPng).mockResolvedValue({ action: "cancelled", path: null, picture: null }); click("save-as");
   await vi.waitFor(() => expect(status()).toBe("Save cancelled"));
   expect(element("status-text").querySelector("a")).toBeNull();
 });
@@ -166,6 +166,15 @@ describe("shelf settings", () => {
     submit();
     await vi.waitFor(() => expect(ipc.setToolkit).toHaveBeenCalledExactlyOnceWith(
       { ...toolkit, island: true, clipboard_skip: ["Passwords", "Notes"] },
+    ));
+  });
+
+  test("an app excluded on the shelf stays excluded when the list was edited here too", async () => {
+    vi.mocked(ipc.getToolkit).mockResolvedValue({ ...toolkit, clipboard_skip: ["Passwords", "Notes"] });
+    input("clipboard_skip").value = "Mail";
+    submit();
+    await vi.waitFor(() => expect(ipc.setToolkit).toHaveBeenCalledExactlyOnceWith(
+      { ...toolkit, clipboard_skip: ["Mail", "Notes"] },
     ));
   });
 
@@ -246,7 +255,7 @@ describe("drawing and exporting", () => {
     canvas().setPointerCapture = vi.fn();
     canvas().getBoundingClientRect = () => new DOMRect(0, 0, 64, 80);
     vi.mocked(canvas().toBlob).mockClear();
-    vi.mocked(ipc.exportPng).mockImplementation(async (_, action) => ({ action, path: null }));
+    vi.mocked(ipc.exportPng).mockImplementation(async (_, action) => ({ action, path: null, picture: null }));
     context.fillRect.mockClear();
     key("r");
   });
@@ -342,7 +351,7 @@ describe("drawing and exporting", () => {
     key("d");
     pointer("pointerdown", 4, 6);
     pointer("pointerup", 22, 31);
-    vi.mocked(ipc.exportPng).mockResolvedValueOnce({ action, path: null, close: true });
+    vi.mocked(ipc.exportPng).mockResolvedValueOnce({ action, path: null, picture: null, close: true });
     click(action);
     await vi.waitFor(() => expect(ipc.closeEditor).toHaveBeenCalledWith(captureId, expect.stringContaining("redact"), false));
   });
@@ -362,7 +371,7 @@ describe("drawing and exporting", () => {
   test("a late export cannot close the replacement capture", async () => {
     let complete!: () => void;
     vi.mocked(ipc.exportPng).mockImplementationOnce(() => new Promise(resolve => {
-      complete = () => resolve({ action: "save", path: "first.png", close: true });
+      complete = () => resolve({ action: "save", path: "first.png", picture: "first.png", close: true });
     }));
     click("save");
     await vi.waitFor(() => expect(ipc.exportPng).toHaveBeenCalledOnce());
@@ -577,6 +586,17 @@ describe("drawing and exporting", () => {
       expect(ipc.closeEditor).toHaveBeenCalledWith(captureId, expect.stringContaining("redact"), false);
     });
 
+    test("gets the picture again when marks changed and came back after a save", async () => {
+      cover();
+      click("save");
+      await vi.waitFor(() => expect(status()).toContain("Saved"));
+      click("undo");
+      click("redo");
+      await requestClose();
+      expect(ipc.keepCapture).toHaveBeenCalledExactlyOnceWith(
+        expect.any(Blob), captureId, expect.stringContaining("redact"));
+    });
+
     test("Keep waits while a mark is being drawn", () => {
       pointer("pointerdown", 4, 6);
       expect(element<HTMLButtonElement>("keep").disabled).toBe(true);
@@ -593,6 +613,17 @@ describe("drawing and exporting", () => {
       await vi.waitFor(() => expect(status()).toBe("Copied to clipboard"));
       cover();
       expect(status()).toContain("The picture you copied does not have it");
+    });
+
+    test("names the picture of an attachment, not the manifest beside it", async () => {
+      vi.mocked(ipc.exportPng).mockResolvedValueOnce({
+        action: "handoff", path: "/captures/one.axio-capture.json", picture: "/captures/one.png",
+      });
+      click("handoff");
+      await vi.waitFor(() => expect(status()).toContain("one.axio-capture.json"));
+      cover();
+      expect(status()).toContain("/captures/one.png");
+      expect(status()).not.toContain("axio-capture.json");
     });
 
     test("names the files saved without it, also after reopening", async () => {

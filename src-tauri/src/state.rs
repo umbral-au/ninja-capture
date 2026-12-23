@@ -5,6 +5,7 @@ use image::RgbaImage;
 
 use crate::clips::History;
 use crate::ending::Endings;
+use crate::export;
 use crate::hotkey::Bindings;
 use crate::selection::Selection;
 use crate::settings::Settings;
@@ -76,10 +77,10 @@ impl AppState {
         self.clips.lock().expect("clips lock")
     }
 
-    /// Whether ending the process loses a capture nobody has copied or saved,
-    /// or one somebody pinned. The value changes when there is more to lose.
+    /// Whether ending the process loses a capture. `Shelf::at_risk` says when.
+    /// The value changes when there is more to lose.
     pub fn held_capture(&self) -> Option<u64> {
-        self.shelf().at_risk()
+        self.shelf().at_risk(export::serving())
     }
 
     #[cfg(test)]

@@ -10,6 +10,7 @@ use tauri_plugin_updater::UpdaterExt;
 
 use crate::discard::{self, Outcome, Prompt, Stage};
 use crate::ending::{self, Blocker, Installed, Task};
+use crate::shelf::AT_RISK;
 use crate::state::AppState;
 
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(20);
@@ -157,7 +158,7 @@ fn discard_prompt(stage: Stage, version: &str) -> Prompt {
             message: format!(
                 "Version {version} is ready to install. Installing it restarts Axio Capture and \
                  discards the captures on your shelf and their annotations. They are kept only in \
-                 memory, and at least one is pinned or has not been copied or saved.\n\n\
+                 memory, and {AT_RISK}\n\n\
                  Choose Later to copy or save what you need first, then choose Check for updates… \
                  in the Axio Capture menu."
             ),

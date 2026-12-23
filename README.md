@@ -136,9 +136,10 @@ Copy or save your captures before you flip it, because relaunching or
 quitting empties the shelf. Capture's own relaunch and **Quit** warn first;
 after **Later**, start a capture to be asked again. Other ways to quit do not
 warn: Quit in the Dock menu, `Q` in the app switcher, Quit & Reopen from macOS
-and logging out. If macOS offers Quit & Reopen, that
-applies the grant too. If nothing relaunches Capture, quit it from its menu
-bar icon and open it again.
+and logging out. On Linux a copied picture leaves the clipboard when Capture
+ends, so the warning also counts the last capture you copied and did not save.
+If macOS offers Quit & Reopen, that applies the grant too. If nothing
+relaunches Capture, quit it from its menu bar icon and open it again.
 
 If the app cannot check the permission, it asks without resetting the entry.
 
@@ -152,7 +153,8 @@ Capture never looks at the clipboard. It appears as a second tab on the shelf.
 - It is only in memory. It is never written to disk, logged or sent anywhere.
 - It does not read what an app marks private, what comes from another device,
   or what you copy while an app on your list is in front. The list starts with
-  common password managers; **Never keep from** on any item adds its app.
+  common password managers; **Never keep from** on any item adds its app. An app
+  can be listed by name or by bundle identifier, such as `com.apple.Passwords`.
 - It drops text over 20,000 characters and text that looks like a password,
   key, sign-in code or card number. It counts what it dropped and says why the
   last one was, without keeping any of it.

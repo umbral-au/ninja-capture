@@ -11,6 +11,7 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
 use crate::discard::{self, Outcome, Prompt, Stage};
 use crate::overlay;
+use crate::shelf::AT_RISK;
 use crate::state::AppState;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -153,7 +154,7 @@ pub fn quit(app: &AppHandle) {
     });
 }
 
-fn confirm_quit(state: &AppState, ask: impl FnOnce(Prompt) -> bool) -> bool {
+fn confirm_quit(state: &AppState, ask: impl Fn(Prompt) -> bool) -> bool {
     let claim = state.endings.claim(Task::Quit);
     let running = match &claim {
         // The question is already up.
@@ -161,7 +162,19 @@ fn confirm_quit(state: &AppState, ask: impl FnOnce(Prompt) -> bool) -> bool {
         Err(Blocker::Running(task)) => Some(*task),
         Err(Blocker::Installed(_)) | Ok(_) => None,
     };
-    let confirmed = quit_prompt(running, state.held_capture().is_some()).is_none_or(ask);
+    let confirmed = loop {
+        let holds_capture = state.held_capture().is_some();
+        let Some(prompt) = quit_prompt(running, holds_capture) else {
+            break true;
+        };
+        if !ask(prompt) {
+            break false;
+        }
+        // One may have come while a question that did not mention it was open.
+        if holds_capture || state.held_capture().is_none() {
+            break true;
+        }
+    };
     if confirmed {
         std::mem::forget(claim);
     }
@@ -181,19 +194,21 @@ fn quit_prompt(running: Option<Task>, holds_capture: bool) -> Option<Prompt> {
         ),
         Some(Task::Relaunch | Task::Quit) | None => None,
     };
-    let loses = holds_capture.then_some(
-        "Quitting discards the captures on your shelf and their annotations. They are kept only \
-         in memory, and at least one is pinned or has not been copied or saved.",
-    );
-    let (title, proceed) = match (busy, loses) {
+    let loses = holds_capture.then(|| {
+        format!(
+            "Quitting discards the captures on your shelf and their annotations. They are kept \
+             only in memory, and {AT_RISK}"
+        )
+    });
+    let (title, proceed) = match (busy, &loses) {
         (None, None) => return None,
         (Some(_), None) => ("Quit during an installation?", "Quit anyway"),
         (_, Some(_)) => ("Save your captures before quitting?", "Discard and quit"),
     };
     let message = [
         busy,
-        loses,
-        loses.and(Some("Choose Later to copy or save what you need first.")),
+        loses.as_deref(),
+        holds_capture.then_some("Choose Later to copy or save what you need first."),
     ];
     Some(Prompt {
         title,
@@ -293,8 +308,7 @@ impl Installed {
                 message: format!(
                     "Version {version} is installed and opens the next time Axio Capture starts. \
                      Restarting now discards the captures on your shelf and their annotations. \
-                     They are kept only in memory, and at least one is pinned or has not been \
-                     copied or saved.\n\n\
+                     They are kept only in memory, and {AT_RISK}\n\n\
                      Choose Later to copy or save what you need first, then choose Check for \
                      updates… in the Axio Capture menu to restart."
                 ),
@@ -587,6 +601,25 @@ mod tests {
             assert!(prompt.message.contains("discards the captures"));
             false
         });
+    }
+
+    /// The first question was only about the update, so its answer gives up no
+    /// capture.
+    #[test]
+    fn quitting_asks_about_a_capture_that_came_during_another_question() {
+        let state = AppState::default();
+        let _claim = state.endings.claim(Task::Update).unwrap();
+        let asked = Cell::new(0);
+        let confirmed = confirm_quit(&state, |prompt| {
+            asked.set(asked.get() + 1);
+            assert_eq!(prompt.message.contains("shelf"), asked.get() == 2);
+            if asked.get() == 1 {
+                take_capture(&state);
+            }
+            asked.get() == 1
+        });
+        assert!(!confirmed);
+        assert_eq!(asked.get(), 2);
     }
 
     /// An overlay that never appears leaves its selection open for good.

@@ -335,7 +335,7 @@ fn deliver(state: &AppState, id: u64, copy: Option<Copy>, save: Option<Save>) ->
     if let Some(copy) = copy {
         match copy(&picture) {
             Ok(()) => {
-                state.shelf().left(id, Export::Clipboard);
+                state.shelf().left(id, edition, Export::Clipboard);
                 delivery.done.push("copied to the clipboard".into());
             }
             Err(error) => delivery.failed.push(("copied", error)),
@@ -345,7 +345,7 @@ fn deliver(state: &AppState, id: u64, copy: Option<Copy>, save: Option<Save>) ->
         match save() {
             Ok(path) => {
                 delivery.done.push(format!("saved to {path}"));
-                state.shelf().left(id, Export::File(path));
+                state.shelf().left(id, edition, Export::File(path));
             }
             Err(error) => delivery.failed.push(("saved", error)),
         }
@@ -521,7 +521,10 @@ fn unframe(body: &[u8]) -> Result<(Option<String>, Vec<u8>), String> {
 #[derive(Serialize)]
 pub struct ExportResult {
     pub action: String,
+    /// What to show: the file, or the manifest of an attachment.
     pub path: Option<String>,
+    /// The file that holds the picture.
+    pub picture: Option<String>,
     pub close: bool,
 }
 
@@ -549,43 +552,51 @@ pub async fn export_png(
         return Ok(ExportResult {
             action,
             path: Some(dir.display().to_string()),
+            picture: None,
             close: false,
         });
     }
 
     let (id, picture, edition) = press(&state, &request)?;
-    let (path, close) = match action.as_str() {
+    let (path, file, close) = match action.as_str() {
         "copy" => {
             export::copy(&picture).map_err(|e| format!("{e:#}"))?;
-            (None, settings.close_on_copy)
+            (None, None, settings.close_on_copy)
         }
-        "save" => (Some(save(&picture, &settings)?), settings.close_on_save),
+        "save" => {
+            let path = save(&picture, &settings)?;
+            (Some(path.clone()), Some(path), settings.close_on_save)
+        }
         "save-as" => match save_as(&app, &picture, &settings)? {
-            Some(path) => (Some(path), settings.close_on_save),
+            Some(path) => (Some(path.clone()), Some(path), settings.close_on_save),
             None => {
                 return Ok(ExportResult {
                     action: "cancelled".into(),
                     path: None,
+                    picture: None,
                     close: false,
                 });
             }
         },
         "handoff" => {
             let folder = export::save_dir(&settings).join("Attachments");
-            let manifest = crate::handoff::export(&picture, &folder)
-                .map_err(|e| format!("{e:#}"))?
-                .display()
-                .to_string();
-            (Some(manifest), false)
+            let attachment =
+                crate::handoff::export(&picture, &folder).map_err(|e| format!("{e:#}"))?;
+            (
+                Some(attachment.manifest.display().to_string()),
+                Some(attachment.picture.display().to_string()),
+                false,
+            )
         }
         other => return Err(format!("unknown export action {other}")),
     };
-    let left = path.clone().map_or(Export::Clipboard, Export::File);
+    let left = file.clone().map_or(Export::Clipboard, Export::File);
     state.shelf().exported(id, edition, left, shelf::now());
     shelf_window::changed(&app);
     Ok(ExportResult {
         action,
         path,
+        picture: file,
         close,
     })
 }

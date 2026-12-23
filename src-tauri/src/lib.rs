@@ -61,8 +61,12 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
             // A second launch forwards its arguments here; with none it is a
-            // capture request.
-            cli::handle(app, args.into_iter().skip(1), Some(cwd.as_ref()), true);
+            // capture request. It waits for the answer, and on Windows a window
+            // must not be built inside the message that carries them.
+            let app = app.clone();
+            std::thread::spawn(move || {
+                cli::handle(&app, args.into_iter().skip(1), Some(cwd.as_ref()), true);
+            });
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())

@@ -100,6 +100,23 @@ pub fn save(picture: &Final, path: &Path) -> Result<()> {
     std::fs::write(path, picture.png()).with_context(|| format!("writing {}", path.display()))
 }
 
+/// Copies this process still answers for. X11 has no clipboard of its own: the
+/// program that filled it hands the picture out until another one copies.
+#[cfg(target_os = "linux")]
+static SERVING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Whether the last copy is lost when this process ends.
+pub fn serving() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        SERVING.load(std::sync::atomic::Ordering::SeqCst) > 0
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
 /// Put the picture on the clipboard as an image.
 pub fn copy(picture: &Final) -> Result<()> {
     let decoded = image::load_from_memory_with_format(picture.png(), image::ImageFormat::Png)
@@ -112,24 +129,21 @@ pub fn copy(picture: &Final) -> Result<()> {
         bytes: std::borrow::Cow::Owned(decoded.into_raw()),
     };
 
+    let mut clipboard = arboard::Clipboard::new().context("opening the clipboard")?;
     #[cfg(target_os = "linux")]
     {
-        // X11 and Wayland clipboards are served by the owning process; this
-        // thread keeps the offer alive until another program takes ownership.
+        use arboard::SetExtLinux;
+        use std::sync::atomic::Ordering;
+        SERVING.fetch_add(1, Ordering::SeqCst);
+        // It returns once another copy has replaced this one.
         std::thread::spawn(move || {
-            use arboard::SetExtLinux;
-            if let Ok(mut clipboard) = arboard::Clipboard::new() {
-                let _ = clipboard.set().wait().image(data);
-            }
+            let _ = clipboard.set().wait().image(data);
+            SERVING.fetch_sub(1, Ordering::SeqCst);
         });
-        Ok(())
     }
     #[cfg(not(target_os = "linux"))]
-    {
-        let mut clipboard = arboard::Clipboard::new().context("opening the clipboard")?;
-        clipboard.set_image(data).context("writing the clipboard")?;
-        Ok(())
-    }
+    clipboard.set_image(data).context("writing the clipboard")?;
+    Ok(())
 }
 
 pub fn reveal(path: &Path) -> Result<()> {

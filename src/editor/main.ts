@@ -443,6 +443,9 @@ function masksIn(marks: Shape[]): number {
 }
 
 function changed(): void {
+  // The shelf drops the picture with every change, also when the marks end up
+  // as they were.
+  pressed = null;
   render();
   updateActions();
   syncDraft();
@@ -783,7 +786,7 @@ async function doExport(action: ExportAction): Promise<void> {
     if (sourceId !== captureId) return;
     pressed = marks;
     if (result.action === "copy") left.clipboard = true;
-    else if (result.path) left.files.push(result.path);
+    else if (result.picture) left.files.push(result.picture);
     if (result.close) {
       await closeDraft();
       return;
@@ -1065,6 +1068,8 @@ async function saveToolkit(): Promise<boolean> {
   // Read again: the shelf may have paused the history or listed another app
   // since the panel opened.
   const current = await getToolkit();
+  const opened = skipAsOpened.split("\n");
+  const listed = current.clipboard_skip.filter((app) => !opened.includes(app));
   await setToolkit({
     ...current,
     shelf_shortcut: shortcut === "" ? null : shortcut,
@@ -1072,7 +1077,7 @@ async function saveToolkit(): Promise<boolean> {
     clipboard: field<HTMLInputElement>("clipboard").checked,
     clipboard_skip: skip === skipAsOpened
       ? current.clipboard_skip
-      : skip.split("\n").map((app) => app.trim()).filter(Boolean),
+      : [...skip.split("\n").map((app) => app.trim()).filter(Boolean), ...listed],
   });
   skipAsOpened = skip;
   return true;

@@ -34,7 +34,10 @@ export interface Settings {
 
 export interface ExportResult {
   action: "copy" | "save" | "save-as" | "handoff" | "reveal" | "cancelled";
+  /** What to show: the file, or the manifest of an attachment. */
   path: string | null;
+  /** The file that holds the picture. */
+  picture: string | null;
   close?: boolean;
 }
 

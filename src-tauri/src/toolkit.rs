@@ -40,9 +40,10 @@ impl Default for Toolkit {
             island: false,
             clipboard: false,
             clipboard_paused: false,
+            // Apple's go by identifier, because their names are translated.
             clipboard_skip: [
-                "Passwords",
-                "Keychain Access",
+                "com.apple.Passwords",
+                "com.apple.keychainaccess",
                 "1Password",
                 "Bitwarden",
                 "Proton Pass",
@@ -171,16 +172,15 @@ pub fn load(path: &Path) -> (Toolkit, Option<String>) {
         );
         (Toolkit::default(), Some(message))
     };
-    let bytes = match std::fs::read(path) {
-        Ok(bytes) => bytes,
+    match std::fs::read(path) {
+        Ok(bytes) => match serde_json::from_slice::<Toolkit>(&bytes) {
+            Ok(toolkit) if toolkit.schema == SCHEMA => return (toolkit, None),
+            Ok(toolkit) => eprintln!("axio-capture: toolkit.json has schema {}", toolkit.schema),
+            Err(error) => eprintln!("axio-capture: toolkit.json: {error}"),
+        },
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return (Toolkit::default(), None);
         }
-        Err(error) => return off(format!("{}: {error}", path.display())),
-    };
-    match serde_json::from_slice::<Toolkit>(&bytes) {
-        Ok(toolkit) if toolkit.schema == SCHEMA => return (toolkit, None),
-        Ok(toolkit) => eprintln!("axio-capture: toolkit.json has schema {}", toolkit.schema),
         Err(error) => eprintln!("axio-capture: toolkit.json: {error}"),
     }
     let seconds = SystemTime::now()
@@ -528,6 +528,21 @@ mod tests {
         }
     }
 
+    /// A folder stands in for a file the system refuses to read.
+    #[test]
+    fn a_file_that_cannot_be_read_is_set_aside_before_saving_replaces_it() {
+        let folder = Folder::new();
+        std::fs::create_dir(folder.file()).unwrap();
+        let (toolkit, problem) = load(&folder.file());
+        assert_eq!(toolkit, Toolkit::default());
+        let names = folder.names();
+        assert_eq!(names.len(), 1);
+        assert_ne!(names[0], "toolkit.json");
+        assert!(problem.unwrap().contains(&names[0]));
+        save(&folder.file(), &toolkit).unwrap();
+        assert!(folder.0.join(&names[0]).exists());
+    }
+
     #[test]
     fn a_failed_save_keeps_the_old_file() {
         let folder = Folder::new();
@@ -562,28 +577,51 @@ mod tests {
     }
 
     /// 0.2.1 replaces a `settings.json` it cannot read with defaults, so its
-    /// file must hold exactly what that version knows.
+    /// file must hold exactly what that version knows, values included.
     #[test]
     fn capture_0_2_1_still_reads_the_settings_file() {
-        let settings = serde_json::to_value(crate::settings::Settings::default()).unwrap();
-        let mut keys: Vec<_> = settings.as_object().unwrap().keys().cloned().collect();
-        keys.sort();
+        use crate::settings::{AfterCapture, DockIcon, Settings};
+
         assert_eq!(
-            keys,
-            [
-                "after_capture",
-                "check_updates",
-                "close_on_copy",
-                "close_on_save",
-                "dock_icon",
-                "editor",
-                "file_pattern",
-                "launch_at_login",
-                "notify",
-                "save_dir",
-                "shortcut",
-                "skip_move_prompt",
-            ]
+            serde_json::to_value(Settings::default()).unwrap(),
+            serde_json::json!({
+                "after_capture": "edit",
+                "close_on_copy": true,
+                "close_on_save": false,
+                "save_dir": null,
+                "file_pattern": "capture-%datetime%",
+                "shortcut": "CmdOrCtrl+Shift+2",
+                "launch_at_login": false,
+                "notify": true,
+                "dock_icon": "never",
+                "check_updates": true,
+                "skip_move_prompt": false,
+                "editor": { "tool": "arrow", "color": "#ff3b30", "width": 4 },
+            })
         );
+        // A choice added to either belongs in `toolkit.json`, so there is no
+        // catch-all here.
+        let after = |choice: AfterCapture| match choice {
+            AfterCapture::Edit => "edit",
+            AfterCapture::Copy => "copy",
+            AfterCapture::Save => "save",
+            AfterCapture::CopySave => "copy-save",
+        };
+        for choice in [
+            AfterCapture::Edit,
+            AfterCapture::Copy,
+            AfterCapture::Save,
+            AfterCapture::CopySave,
+        ] {
+            assert_eq!(serde_json::to_value(choice).unwrap(), after(choice));
+        }
+        let dock = |choice: DockIcon| match choice {
+            DockIcon::Always => "always",
+            DockIcon::WhileEditorOpen => "while-editor-open",
+            DockIcon::Never => "never",
+        };
+        for choice in [DockIcon::Always, DockIcon::WhileEditorOpen, DockIcon::Never] {
+            assert_eq!(serde_json::to_value(choice).unwrap(), dock(choice));
+        }
     }
 }

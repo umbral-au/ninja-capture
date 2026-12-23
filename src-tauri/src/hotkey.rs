@@ -16,7 +16,12 @@ impl Action {
     fn run(self, app: &AppHandle) {
         match self {
             Self::Capture => overlay::begin_capture(app.clone()),
-            Self::Shelf => shelf_window::toggle(app),
+            // The plugin holds its lock while it calls this. On Windows building
+            // the window lets the next press in, which would wait for that lock.
+            Self::Shelf => {
+                let app = app.clone();
+                std::thread::spawn(move || shelf_window::toggle(&app));
+            }
         }
     }
 
