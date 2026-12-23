@@ -36,6 +36,22 @@ pub fn shortcut(
     ))
 }
 
+/// The shortcut to press now: the saved one, the default that stands in for
+/// it, or none.
+pub fn working_shortcut(app: &AppHandle) -> Option<String> {
+    let saved = app.state::<AppState>().settings().shortcut;
+    working(&saved, |shortcut| {
+        hotkey::works(app, hotkey::Action::Capture, shortcut)
+    })
+}
+
+fn working(saved: &str, works: impl Fn(&str) -> bool) -> Option<String> {
+    [saved, CAPTURE_SHORTCUT]
+        .into_iter()
+        .find(|shortcut| works(shortcut))
+        .map(String::from)
+}
+
 fn readable(shortcut: &str) -> String {
     let control = if cfg!(target_os = "macos") {
         "Cmd"
@@ -151,6 +167,17 @@ mod tests {
         let (problem, registered) = start("Alt+F9", &["Alt+F9", CAPTURE_SHORTCUT]);
         assert!(registered.is_empty());
         assert!(problem.unwrap().contains("choose Capture region"));
+    }
+
+    #[test]
+    fn the_window_names_only_a_shortcut_that_works() {
+        let named = |live: &[&str]| working("Alt+F9", |shortcut| live.contains(&shortcut));
+        assert_eq!(named(&["Alt+F9"]).as_deref(), Some("Alt+F9"));
+        assert_eq!(
+            named(&[CAPTURE_SHORTCUT]).as_deref(),
+            Some(CAPTURE_SHORTCUT)
+        );
+        assert_eq!(named(&[]), None);
     }
 
     #[test]

@@ -21,7 +21,8 @@ use crate::{
 #[derive(Serialize)]
 pub struct AppInfo {
     pub version: &'static str,
-    pub shortcut: String,
+    /// The one that works now, if any.
+    pub shortcut: Option<String>,
     pub save_dir: String,
     pub default_save_dir: String,
     pub settings_path: String,
@@ -34,7 +35,7 @@ pub fn app_info(app: AppHandle, state: State<'_, AppState>) -> AppInfo {
     let settings = state.settings();
     AppInfo {
         version: env!("CARGO_PKG_VERSION"),
-        shortcut: settings.shortcut.clone(),
+        shortcut: start::working_shortcut(&app),
         save_dir: export::save_dir(&settings).display().to_string(),
         default_save_dir: export::default_dir().display().to_string(),
         settings_path: settings::path(&app)

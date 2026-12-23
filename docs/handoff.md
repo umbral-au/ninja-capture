@@ -354,8 +354,9 @@ On every system:
 Windows, and Linux on X11:
 
 4. Let another program hold the shortcut, then start Capture. It starts and
-   says so. **Open Settings** works, a new shortcut works at once and the next
-   start is quiet. macOS lets several apps share a shortcut, so there both
+   says so. The editor does not tell you to press it. Close the other program
+   and save Settings unchanged: the shortcut works. Repeat with a new shortcut:
+   it works at once and the next start is quiet. macOS lets several apps share a shortcut, so there both
    react and no message appears.
 
 macOS:

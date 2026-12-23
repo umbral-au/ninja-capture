@@ -44,6 +44,10 @@ pub fn parse(text: &str) -> Result<Shortcut, String> {
 pub struct Bindings(Vec<(Action, Shortcut)>);
 
 impl Bindings {
+    fn holds(&self, action: Action, shortcut: Shortcut) -> bool {
+        self.0.contains(&(action, shortcut))
+    }
+
     /// Give `action` the shortcut `next`, or none. The old one goes only after
     /// the new one works, so a refusal changes nothing.
     fn bind(
@@ -79,6 +83,18 @@ impl Bindings {
         self.0.extend(next.map(|next| (action, next)));
         Ok(())
     }
+}
+
+/// Whether `text` is what does `action` now.
+pub fn works(app: &AppHandle, action: Action, text: &str) -> bool {
+    let state = app.state::<AppState>();
+    let Ok(shortcut) = parse(text) else {
+        return false;
+    };
+    state
+        .bindings
+        .lock()
+        .is_ok_and(|bindings| bindings.holds(action, shortcut))
 }
 
 /// Call this on the main thread: the plugin works there, and waiting for it
@@ -173,6 +189,9 @@ mod tests {
         let refused = bind(&mut bindings, &system, Action::Capture, Some("Alt+F7"));
         assert_eq!(refused.unwrap_err(), "taken");
         assert_eq!(*system.live.borrow(), [key("Alt+F9")]);
+        assert!(bindings.holds(Action::Capture, key("Alt+F9")));
+        assert!(!bindings.holds(Action::Capture, key("Alt+F7")));
+        assert!(!bindings.holds(Action::Shelf, key("Alt+F9")));
         // Putting back what already works is not a second registration.
         bind(&mut bindings, &system, Action::Capture, Some("Alt+F9")).unwrap();
         assert_eq!(*system.live.borrow(), [key("Alt+F9")]);

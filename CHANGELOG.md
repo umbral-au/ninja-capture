@@ -5,7 +5,8 @@
 - Windows and Linux: Capture starts when other programs already use its
   shortcut and the default one. Earlier versions quit without a message.
   Capture now says so, offers Settings and can be used from the tray until
-  you choose another shortcut.
+  you choose another shortcut. Saving Settings tries the old one again, and
+  the first window names only a shortcut that works.
 - The first time you start Capture, a window says how to take a capture. On
   Linux with Wayland, where the shortcut does not work, it names the command
   to add to your system's keyboard settings.

@@ -3,7 +3,8 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 
 export interface AppInfo {
   version: string;
-  shortcut: string;
+  /** The one that works now. */
+  shortcut: string | null;
   save_dir: string;
   default_save_dir: string;
   settings_path: string;

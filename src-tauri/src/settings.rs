@@ -172,8 +172,8 @@ pub fn apply_dock_icon(_app: &AppHandle, _mode: DockIcon) {}
 
 /// Apply a settings change in an order that can be undone. The shortcut goes
 /// first because the operating system may refuse it, then the file. When
-/// either step fails the previous shortcut is registered again, so the hotkey
-/// that works is always the one the settings file names.
+/// either step fails the previous shortcut is registered again. An unchanged
+/// one is tried as well: another program may have held it at the start.
 pub fn commit(
     previous: &Settings,
     next: &Settings,
@@ -181,10 +181,12 @@ pub fn commit(
     persist: impl FnOnce(&Settings) -> Result<(), String>,
 ) -> Result<(), String> {
     let shortcut_changed = next.shortcut != previous.shortcut;
-    if shortcut_changed {
-        if let Err(error) = register(&next.shortcut) {
+    if let Err(error) = register(&next.shortcut) {
+        if shortcut_changed {
             return Err(with_rollback(error, register(&previous.shortcut)));
         }
+        // It did not work before either; the other settings can still change.
+        eprintln!("axio-capture: {error}");
     }
     if let Err(error) = persist(next) {
         if shortcut_changed {
@@ -385,21 +387,29 @@ mod tests {
         assert!(error.contains("gone"), "{error}");
     }
 
+    /// It may have been taken at the start and be free by now. `hotkey::bind`
+    /// leaves one that works alone.
     #[test]
-    fn an_unchanged_shortcut_is_left_alone() {
+    fn an_unchanged_shortcut_is_tried_again_and_holds_nothing_up() {
         let (previous, next) = change_to(crate::CAPTURE_SHORTCUT);
-        let mut registered = Vec::new();
-        let result = commit(
-            &previous,
-            &next,
-            |shortcut| {
-                registered.push(shortcut.to_string());
+        for answer in [Ok(()), Err("taken".to_string())] {
+            let mut tried = Vec::new();
+            let mut register = |shortcut: &str| {
+                tried.push(shortcut.to_string());
+                answer.clone()
+            };
+            let mut saved = false;
+            let persist = |_: &Settings| {
+                saved = true;
                 Ok(())
-            },
-            |_| Err("disk full".to_string()),
-        );
-        assert!(result.is_err());
-        assert!(registered.is_empty());
-        assert!(commit(&previous, &next, |_| Ok(()), |_| Ok(())).is_ok());
+            };
+            commit(&previous, &next, &mut register, persist).unwrap();
+            assert!(saved);
+            let full = |_: &Settings| Err("disk full".to_string());
+            let error = commit(&previous, &next, &mut register, full).unwrap_err();
+            assert_eq!(error, "disk full");
+            // Once for each save, and nothing to put back.
+            assert_eq!(tried, [crate::CAPTURE_SHORTCUT; 2]);
+        }
     }
 }

@@ -2,7 +2,7 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager};
 
-use crate::{ending, export, overlay, shelf_window};
+use crate::{ending, export, overlay, shelf_window, start};
 
 /// The Mac menu bar with a Quit that asks first. The predefined one ends the
 /// process at once. Its event reaches the handler below, like the tray's.
@@ -24,14 +24,8 @@ pub fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 }
 
 pub fn install(app: &AppHandle) -> tauri::Result<()> {
-    let shortcut = app.state::<crate::state::AppState>().settings().shortcut;
-    let capture = MenuItem::with_id(
-        app,
-        "capture",
-        "Capture region",
-        true,
-        Some(shortcut.as_str()),
-    )?;
+    let shortcut = start::working_shortcut(app);
+    let capture = MenuItem::with_id(app, "capture", "Capture region", true, shortcut)?;
     let editor = MenuItem::with_id(app, "editor", "Open editor", true, None::<&str>)?;
     let shelf = MenuItem::with_id(app, "shelf", "Open shelf", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;

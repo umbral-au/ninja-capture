@@ -1155,7 +1155,7 @@ form.addEventListener("submit", (event) => {
     const problems: string[] = [];
     try {
       settings = await setSettings(readForm());
-      applyShortcutHint(settings.shortcut);
+      applyShortcutHint((await appInfo()).shortcut);
     } catch (error) {
       problems.push(String(error));
     }
@@ -1193,11 +1193,13 @@ form.addEventListener("keydown", (event) => {
   if (event.key === "Escape") closeSettings();
 });
 
-function applyShortcutHint(shortcut: string): void {
+function applyShortcutHint(shortcut: string | null): void {
   const mac = navigator.platform.toLowerCase().includes("mac");
-  $("shortcut").textContent = mac
-    ? shortcut.replace("CmdOrCtrl", "⌘").replace("Shift", "⇧").replace(/\+/g, "")
-    : shortcut.replace("CmdOrCtrl", "Ctrl");
+  $("with-shortcut").hidden = shortcut === null;
+  $("without-shortcut").hidden = shortcut !== null;
+  $("shortcut").textContent = (mac
+    ? shortcut?.replace("CmdOrCtrl", "⌘").replace("Shift", "⇧").replace(/\+/g, "")
+    : shortcut?.replace("CmdOrCtrl", "Ctrl")) ?? "";
   if (mac) $("tray-name").textContent = "menu bar icon";
 }
 
