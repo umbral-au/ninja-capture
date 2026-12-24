@@ -1,6 +1,6 @@
 # Axio Capture
 
-Unreleased notes: [0.2.1](CHANGELOG.md#021-unreleased), [0.2.0](CHANGELOG.md#020-unreleased) · [0.1.1 release evidence](docs/change-set-2026-09-05.md#public-release-verification)
+[What changed in 0.2.1](CHANGELOG.md#021) · [0.1.1 release evidence](docs/change-set-2026-09-05.md#public-release-verification)
 
 Region screenshots with an annotation editor, for macOS, Windows and Linux.
 Press the hotkey, drag a rectangle, draw on it, copy or save. Capture is
@@ -14,25 +14,23 @@ later milestones, not missing pieces of this one.
 
 ## Status
 
-**This source is version 0.2.1. Neither 0.2.0 nor 0.2.1 is released.** It
-has the 0.2.0 changes (Redact, editable drafts and automatic preview
-resizing across displays) and the 0.2.1 macOS fixes to moving, updating and
-Screen Recording permission.
+**This source is version 0.2.1.** The [releases page](https://github.com/umbral-au/ninja-capture/releases)
+shows the newest version you can download; until 0.2.1 is there, that is
+0.1.1. Features marked "from 0.2.1" are not in 0.1.1. Version 0.2.0 was never
+published.
 
-[Download 0.1.1](https://github.com/umbral-au/ninja-capture/releases/tag/v0.1.1)
-for macOS, Windows or Linux. The published Mac disk images for Apple
-Silicon and Intel are signed and notarised. Windows and Linux installer
-behaviour and an installed upgrade through the public feed still need
-verification. See the [handoff](docs/handoff.md#historical-release-checks)
-for the scope of previous checks.
+The published Mac disk images for Apple Silicon and Intel are signed and
+notarised. The Linux packages need Ubuntu 24.04 or something as recent. See
+the [handoff](docs/handoff.md#what-is-proven-and-what-is-not) for what has
+been tried on each system.
 
 ## Use
 
 | Action | How |
 | --- | --- |
 | Capture a region | `Ctrl+Shift+2` (`⌘⇧2` on macOS), the tray icon, or run `axio-capture` again |
-| Capture without a pointer · unreleased | Press an arrow key to place a frame. Arrows move it, `Shift` resizes, `Alt` goes one pixel at a time, `Tab` changes display, `Return` captures |
-| Cancel a capture | `Esc` or right-click |
+| Capture without a pointer · from 0.2.1 | Press an arrow key to place a frame. Arrows move it, `Shift` resizes, `Alt` goes one pixel at a time, `Tab` changes display, `Return` captures. On Linux, click the frozen screen first |
+| Cancel a capture | `Esc` or right-click. On Linux, `Esc` works after a click |
 | Open an image in the editor | `axio-capture --open shot.png`, or drop a file on the editor |
 | Open the shelf | **Open shelf** in the tray menu, a shortcut you choose, or `axio-capture --shelf` |
 | Settings, updates, captures folder | The tray menu |
@@ -57,7 +55,7 @@ To mark without a pointer, choose a tool and press `Return` on the picture.
 The arrow keys move the mark, `Shift` with them resizes it and `Alt` moves one
 pixel at a time. `Return` places it and `Esc` cancels it.
 
-**Redact (D) · unreleased.** Set **After a capture** to **Open the editor**
+**Redact (D) · from 0.2.1.** Set **After a capture** to **Open the editor**
 before capturing sensitive content. The other modes can copy or save the
 original crop immediately. Drag a solid rectangle over the entire detail,
 release and inspect the edges. Copy, Save, Save As and Export attachment
@@ -70,7 +68,7 @@ cover is solid in it, and otherwise refuses and keeps your marks. A copy or
 file made before you added a cover still shows what was there, and the editor
 says so.
 
-**Shelf · unreleased.** Every capture goes on the shelf with its marks and
+**Shelf · from 0.2.1.** Every capture goes on the shelf with its marks and
 undo history, so you can take several and finish them later. **Keep** or
 closing the editor leaves it there. On the shelf, the arrow keys move between
 captures, `Ctrl/⌘+C` copies, `S` saves, `E` opens the editor, `P` pins and
@@ -120,14 +118,14 @@ settings panel:
   opens and takes focus. The while-open mode makes macOS treat each editor
   session as a regular app launch and park a tile in the Dock's recents.
 
-- **Shelf shortcut** · unreleased: opens and closes the shelf from any app. None
+- **Shelf shortcut** · from 0.2.1: opens and closes the shelf from any app. None
   until you set one, and it cannot be the capture shortcut.
-- **Show the shelf at the notch** (macOS) · unreleased: a small tab that counts
+- **Show the shelf at the notch** (macOS) · from 0.2.1: a small tab that counts
   your captures and opens the shelf with a click. Without a notch it sits
   under the menu bar of the main display. Off by default. Leave it off if
   macOS already uses your notch.
 
-- **Keep a clipboard history on the shelf** (macOS) · unreleased: see
+- **Keep a clipboard history on the shelf** (macOS) · from 0.2.1: see
   [Clipboard history](#clipboard-history). Off by default.
 
 The last tool, colour and stroke width are remembered automatically. Settings
@@ -156,7 +154,7 @@ If the app cannot check the permission, it asks without resetting the entry.
 
 ## Clipboard history
 
-Unreleased, macOS only and off until you turn it on in Settings. Until then
+From 0.2.1, macOS only and off until you turn it on in Settings. Until then
 Capture never looks at the clipboard. It appears as a second tab on the shelf.
 
 - It starts with the next thing you copy and keeps text only: 50 pieces for up
