@@ -1,3 +1,4 @@
+import { join, resolve } from "node:path";
 import { expect, test } from "vitest";
 // @ts-expect-error A plain script.
 import { buildTarget, folders, leaks, rustflags } from "../scripts/build-paths.mjs";
@@ -45,8 +46,9 @@ test("only the app that was just built is checked", () => {
 });
 
 test("the folders are the ones in use", () => {
-  expect(folders({}, "/home/kim", "/work/capture").map(([folder]: string[]) => folder))
-    .toEqual(["/home/kim", "/home/kim/.cargo", "/work/capture"]);
-  expect(folders({ CARGO_HOME: "/cargo" }, "/", "/work/capture").map(([folder]: string[]) => folder))
-    .toEqual(["/cargo", "/work/capture"]);
+  const [home, cargo, checkout] = ["/home/kim", "/cargo", "/work/capture"].map((folder) => resolve(folder));
+  expect(folders({}, home, checkout).map(([folder]: string[]) => folder))
+    .toEqual([home, join(home, ".cargo"), checkout]);
+  expect(folders({ CARGO_HOME: cargo }, "/", checkout).map(([folder]: string[]) => folder))
+    .toEqual([cargo, checkout]);
 });
