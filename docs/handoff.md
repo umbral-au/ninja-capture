@@ -338,7 +338,7 @@ stays editable at the same image coordinates.
 
 **Windows and Linux, tried December 24.** The unsigned 0.2.1 installers were
 built, installed and used with a real mouse and keyboard on GitHub's Windows
-and Ubuntu 24.04 (X11, openbox) computers. The published 0.1.1 went through the
+and Ubuntu 24.04 (X11) computers. The published 0.1.1 went through the
 same steps for comparison. These work with the Windows installer, the deb and
 the AppImage:
 
@@ -349,16 +349,20 @@ the AppImage:
 - The shortcut and a second launch capture. A dragged region has the right size.
 - Typed text is in the saved picture. In 0.1.1 it is missing on both systems.
 - A Redact mark is one solid colour in the saved picture.
+- `Esc` cancels, and the keyboard alone captures a region.
 
-**Linux on X11: the frozen screen does not get the keyboard.** `Esc` does nothing
-until you click, and a region cannot be captured with the keyboard alone. 0.1.1
-ignores `Esc` in the same way; Windows is fine. `overlay::reveal` asks for the
-focus straight after `show`, and tao drops the request because GTK has not shown
-the window yet.
+**The keyboard on Linux.** `overlay::reveal` used to ask for the focus straight
+after `show`. GTK had not shown the window yet, and tao drops a request made
+before that, so it was up to the window manager. With openbox, the arrow keys
+and `Esc` then did nothing before a click, and `Esc` did not in 0.1.1 either. The
+window managers of GNOME, KDE and Xfce (mutter, kwin and xfwm4) gave the focus
+anyway. `focus_once_visible` waits for the window. No unit test can catch this,
+because Tauri's mock window is always visible. The steps were tried with all four
+on X11, with a real keyboard.
 
-Not covered: more than one display, a scale other than 100%, the MSI and rpm
-packages, the warning Windows may show for a download, other window managers and
-Wayland.
+Not covered: Wayland, whole desktops rather than their window managers, more
+than one display, a scale other than 100%, the MSI and rpm packages, and the
+warning Windows may show for a download.
 
 ### What needs a person
 

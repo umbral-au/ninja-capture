@@ -22,8 +22,7 @@ are in this one.
   capture** first: the other choices can copy or save the original at once.
 - **Capture and mark without a mouse.** An arrow key places a frame, arrows
   move it, Shift resizes it and Return captures. In the editor, choose a tool
-  and press Return on the picture to do the same with a mark. On Linux, click
-  the frozen screen first; Escape needs that click too.
+  and press Return on the picture to do the same with a mark.
 - **A first window** says how to take a capture. On Linux with Wayland, where
   the shortcut does not work, it names the command to add to your system's
   keyboard settings.
@@ -62,6 +61,8 @@ are in this one.
 - macOS: saving works on a network drive that cannot confirm a finished write.
 - macOS: opening Capture again while it runs shows the editor. Closing the
   editor or cancelling a capture returns you to the window you were using.
+- Linux on X11: Escape cancels a capture straight away. In 0.1.1, with some
+  window managers, it did nothing until you clicked the frozen screen.
 - Linux with Wayland: refusing the desktop's question about screenshots no
   longer brings up the same question for every other display.
 
@@ -81,8 +82,9 @@ are in this one.
 
 - macOS: a copy that macOS runs from a temporary, read-only place cannot update
   itself. Capture now says so and explains how to reinstall it in Finder.
-- Linux with Wayland has no capture shortcut of its own. Add one in your
-  system's keyboard settings that runs `axio-capture --capture`.
+- Linux with Wayland: nobody has tried this version there yet. The capture
+  shortcut does not work there, so add one in your system's keyboard settings
+  that runs `axio-capture --capture`.
 
 ## 0.1.1 (2026-09-05)
 
