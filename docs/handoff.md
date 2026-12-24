@@ -1,11 +1,8 @@
 # Axio Capture handoff
 
-This source is version 0.2.1. It has the unreleased
-[0.2.0 changes](../CHANGELOG.md#020-unreleased) (manual Redact, export
-safeguards, draft recovery and display fixes) and the unreleased
-[0.2.1 changes](../CHANGELOG.md#021-unreleased): the shelf, the island and
-clipboard history, and the macOS fixes to moving, updating and Screen Recording
-permission. The [September 5 release
+This source is version 0.2.1. The [changelog](../CHANGELOG.md#021) has what
+changed since 0.1.1, including the work planned for 0.2.0, which was never
+published. The [September 5 release
 verification](change-set-2026-09-05.md#public-release-verification) applies
 to v0.1.1.
 
@@ -75,8 +72,8 @@ application identifier, settings location and updater verification key.
 
 1. Match the version across `package.json`, `src-tauri/tauri.conf.json`,
    `src-tauri/Cargo.toml` and the app entry in `src-tauri/Cargo.lock`.
-   Start the changelog with `## X.Y.Z (unreleased)`. The workflow uses
-   the text up to the next version heading as the draft body. Check the
+   Start the changelog with `## X.Y.Z`. The workflow uses the text up to the
+   next version heading as the draft body. Check the
    intended tag locally with `python3 scripts/check-release.py vX.Y.Z`.
    Only that top entry reaches the draft. If an earlier unreleased version
    will not be published on its own, fold its notes into the top entry first.
@@ -87,8 +84,7 @@ application identifier, settings location and updater verification key.
    `pnpm tauri build` and `pnpm app:build` rename your home, Cargo and project
    folders in the app, and `scripts/check-build-paths.mjs` stops the build
    before bundling if one of them or another home folder is still named. The
-   0.1.1 downloads have some. Only a Mac build has gone through this check, so
-   try Windows and Linux before the tag.
+   0.1.1 downloads have some. Mac, Windows and Linux builds have passed.
 3. Complete Developer ID signing, notarisation and stapling for the
    final Mac bundles and disk images. [Check the portable archives](#portable-updater-archive-acceptance).
    Sign the final updater bytes and refresh the matching feed entries
@@ -230,7 +226,7 @@ Read `AGENTS.md` for the module map. The shape:
   plugin holds its lock while it calls us. Edit on the shelf is an `async`
   command, and the shelf shortcut and a second launch each start a thread.
   This is from reading the sources; nobody has run it on Windows.
-- **New settings stay out of `settings.json`.** 0.2.1 replaces that file with
+- **New settings stay out of `settings.json`.** 0.1.1 and 0.2.1 replace that file with
   defaults when it meets a value it does not know, so somebody going back
   would lose their shortcut and folder.
 - **The island is a plain window below the notch.** It uses no private calls,
@@ -281,7 +277,7 @@ Read `AGENTS.md` for the module map. The shape:
 
 ## What is proven and what is not
 
-**Unreleased editor check.** `pnpm test` exercises pointer ownership,
+**Editor check.** `pnpm test` exercises pointer ownership,
 cancellation, keyboard repeats, undo, retry and render order with mocked
 canvas and native calls. For pixel acceptance, use two fictional crops
 that differ only inside the same mask. Add an arrow outside the mask.
@@ -340,55 +336,74 @@ window size. A 1280 × 640 image in a 1100 × 604 stage should occupy
 PNGs pixel for pixel. Repeat with unfinished text and check that it
 stays editable at the same image coordinates.
 
-**First start check, not run yet.** Unit tests cover the decisions and the
-texts, and saving was tried on a full disk image on macOS. The rest needs a
-fresh account or virtual machine, with no permission or setting left behind.
+**Windows and Linux, tried December 24.** The unsigned 0.2.1 installers were
+built, installed and used with a real mouse and keyboard on GitHub's Windows
+and Ubuntu 24.04 (X11) computers. The published 0.1.1 went through the
+same steps for comparison. These work with the Windows installer, the deb and
+the AppImage:
 
-On every system:
+- The folder-name check passes, and still stops a file that names the computer.
+- Capture starts while another program holds both shortcuts, and says so. 0.1.1
+  quits.
+- The first start opens a window, and `--capture` captures at a first start.
+- The shortcut and a second launch capture. A dragged region has the right size.
+- Typed text is in the saved picture. In 0.1.1 it is missing on both systems.
+- A Redact mark is one solid colour in the saved picture.
+- `Esc` cancels, and the keyboard alone captures a region.
 
-1. Start Capture for the first time. The editor opens and says how to
-   capture. Close it and capture with the shortcut. The next start shows
-   nothing.
-2. Fill the disk. **Save**, **Save as…** over an old picture and **Export
-   attachment** say there is no space, and the old picture still opens. Free
-   some space: all three work without a new capture.
-3. Put a second display left of or above the first, with another scale. The
-   frozen screen fits each one exactly and a region from each is sharp. Unplug
-   one during a selection: `Esc` still ends it and the next capture works.
+**The keyboard on Linux.** `overlay::reveal` used to ask for the focus straight
+after `show`. GTK had not shown the window yet, and tao drops a request made
+before that, so it was up to the window manager. With openbox, the arrow keys
+and `Esc` then did nothing before a click, and `Esc` did not in 0.1.1 either. The
+window managers of GNOME, KDE and Xfce (mutter, kwin and xfwm4) gave the focus
+anyway. `focus_once_visible` waits for the window. No unit test can catch this,
+because Tauri's mock window is always visible. The steps were tried with all four
+on X11, with a real keyboard.
 
-Windows, and Linux on X11:
+Not covered: Wayland, whole desktops rather than their window managers, more
+than one display, a scale other than 100%, the MSI and rpm packages, and the
+warning Windows may show for a download.
 
-4. Let another program hold the shortcut, then start Capture. It starts and
-   says so. The editor does not tell you to press it. Close the other program
-   and save Settings unchanged: the shortcut works. Repeat with a new shortcut:
-   it works at once and the next start is quiet. macOS lets several apps share a shortcut, so there both
-   react and no message appears.
+### What needs a person
 
-macOS:
+Use the signed files from the draft, in this order. The first four take one
+sitting at a Mac.
 
-5. Capture without the permission and choose **Not now**. The next capture
-   asks again. Turn it on within five minutes: Capture relaunches by itself.
-   Repeat and turn it on later than that: the next capture relaunches. Then
-   check that a capture shows windows and not only the wallpaper.
-6. Open the app from Downloads. The offer to move it comes before the first
-   window, and that window opens once from the moved copy.
-7. With no window open, open Capture again in Finder. The editor opens.
-8. Save to an SMB share with **Save as…**, over an old file too, and with
-   Auto-Save.
+1. Open the disk image, drag Capture to Applications and open it. macOS asks
+   only whether to open a downloaded app, and a window says how to capture.
+2. Turn Capture off under Screen Recording if it is on, press `⌘⇧2` and turn it
+   on. Capture relaunches by itself, and the next capture shows your windows and
+   not only the wallpaper.
+3. In that capture, click with Text and type, cover something with Redact, copy
+   and paste into another app. The words are there and the cover is solid.
+4. With a second display of another sharpness, press `⌘⇧2`. Each frozen screen
+   fits exactly, and a region from each is sharp.
+5. Right after publishing, put 0.1.1 back and choose **Check for updates…**. It
+   offers 0.2.1, restarts as 0.2.1 and keeps your shortcut and folder.
 
-Windows:
+With such a computer at hand:
 
-9. Capture while Windows asks for administrator permission. Capture says why
-   it could not and works again afterwards.
+6. Windows: download and run the installer. Windows may warn about an unknown
+   publisher; after that Capture installs, captures and pastes.
+7. Linux with Wayland, on GNOME and on KDE: bind the command the first window
+   names and press it. The desktop asks once about screenshots, then Capture
+   captures.
 
-Linux:
+### What can wait
 
-10. On GNOME and KDE with Wayland, bind the command the first window names. Quit
-    Capture and press the shortcut: it starts and captures. Press it again: it
-    captures again. Do the same with the AppImage. Refuse the desktop's question
-    about screenshots: it asks once, also with two displays, and Capture says
-    what to do. Allow it: the next capture works.
-11. On a desktop without tray icons, start Capture a second time. It captures.
+Unit tests cover the decisions and the texts, and saving was tried on a full disk
+image on macOS. None of these loses a picture:
+
+- Fill the disk. **Save**, **Save as…** over an old picture and **Export
+  attachment** say there is no space, and the old picture still opens.
+- Save to an SMB share with **Save as…**, over an old file too, and with
+  Auto-Save.
+- Unplug a display during a selection. `Esc` still ends it and the next capture
+  works.
+- Windows: capture while Windows asks for administrator permission. Capture says
+  why it could not and works again afterwards.
+- Linux, on a desktop without tray icons: start Capture a second time. It
+  captures.
 
 ### Historical release checks
 
@@ -409,8 +424,8 @@ end of the download. Check that no dialog appears until it ends, and that
 Later keeps the new capture. Close an overlay with Alt+F4 on Windows and take
 another capture.
 
-Not run anywhere: the Windows and Linux installers. Wayland is the least
-certain (portal capture, and no capture shortcut).
+Wayland is the least certain (portal capture, and no capture shortcut): nobody
+has run it there.
 
 Proven September 5: an isolated 0.1.0 fixture accepted a signed localhost update
 to 0.1.1 and rejected a tampered archive. The final Apple Silicon candidate is
@@ -425,8 +440,8 @@ gates. See the dated change-set receipt for exact provenance.
    are notarized/stapled; all four CI jobs passed. Unauthenticated public feed
    and all seven unique updater downloads have verified signatures and hashes.
    An installed-app public-feed upgrade remains distinct from delivery checks.
-2. Run Windows and Linux installers on real machines. Verify Windows selection,
-   Linux X11, Wayland portal capture/hotkey, mixed-DPI and attachment import.
+2. Run the checks under [What needs a person](#what-needs-a-person). Then verify
+   mixed-DPI on Windows and Linux, and attachment import.
 3. Verify public-feed upgrade and cancellation/refusal, plus remaining macOS
    screen-selection and system-integration behavior in an isolated fixture.
 4. Then the roadmap the product was started for, roughly in this order:

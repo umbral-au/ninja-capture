@@ -314,6 +314,24 @@ describe("drawing and exporting", () => {
       expect(input.hidden).toBe(false);
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     });
+
+    test("the click that opens the text field leaves it open", () => {
+      const canvas = element<HTMLCanvasElement>("canvas");
+      // What a browser does with a press after telling the page about it.
+      const press = (x: number, y: number) => {
+        pointer("pointerdown", x, y);
+        if (canvas.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }))) canvas.focus();
+      };
+      key("t");
+      press(54, 27);
+      const input = element<HTMLTextAreaElement>("text-input");
+      expect(input.hidden).toBe(false);
+      expect(document.activeElement).toBe(input);
+      input.value = "Clipped";
+      press(10, 10);
+      expect(input.hidden).toBe(true);
+      expect(context.fillText).toHaveBeenLastCalledWith("Clipped", expect.anything(), expect.anything());
+    });
   });
 
   test("closing and reopening restores the mask before export and keeps undo and redo", async () => {

@@ -202,6 +202,9 @@ pub fn reveal(window: &WebviewWindow) -> tauri::Result<()> {
     let keyboard = *state.keyboard.lock().expect("keyboard lock");
     if takes_keyboard(keyboard, window.label()) {
         window.show()?;
+        #[cfg(target_os = "linux")]
+        return focus_once_visible(window.clone());
+        #[cfg(not(target_os = "linux"))]
         return window.set_focus();
     }
     // `show` would give it the keyboard as well on macOS. Elsewhere it was
@@ -221,6 +224,24 @@ pub fn reveal(window: &WebviewWindow) -> tauri::Result<()> {
     }
     #[cfg(not(target_os = "macos"))]
     window.show()
+}
+
+/// GTK shows a window after the call that asked for it has returned, and the
+/// window library drops a request for the focus until then. Without the focus
+/// Escape and the arrow keys do nothing before a click.
+#[cfg(target_os = "linux")]
+fn focus_once_visible(window: WebviewWindow) -> tauri::Result<()> {
+    std::thread::spawn(move || {
+        for _ in 0..100 {
+            match window.is_visible() {
+                Ok(false) => std::thread::sleep(Duration::from_millis(10)),
+                Ok(true) => break,
+                Err(_) => return,
+            }
+        }
+        let _ = window.set_focus();
+    });
+    Ok(())
 }
 
 /// Log where an overlay actually ended up, for placement bugs.
