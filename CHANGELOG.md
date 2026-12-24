@@ -2,6 +2,8 @@
 
 ## 0.2.1 (unreleased)
 
+- The Text tool works with a mouse. Clicking the picture opened the text
+  field and closed it again at once.
 - Windows and Linux: Capture starts when other programs already use its
   shortcut and the default one. Earlier versions quit without a message.
   Capture now says so, offers Settings and can be used from the tray until

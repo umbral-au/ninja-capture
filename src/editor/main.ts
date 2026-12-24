@@ -593,6 +593,12 @@ function extendMark(current: BoxShape | PathShape, event: PointerEvent): void {
   }
 }
 
+// The same press would go on to focus the picture, and losing the focus closes
+// the text field it just opened.
+canvas.addEventListener("mousedown", (event) => {
+  if (textAnchor) event.preventDefault();
+});
+
 canvas.addEventListener("pointermove", (event) => {
   if (draft?.pointerId !== event.pointerId) return;
   extendMark(draft.shape, event);
