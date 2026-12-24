@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Shelf</title>
+    <link rel="stylesheet" href="/src/shelf/shelf.css" />
+  </head>
+  <body>
+    <nav id="views" role="tablist" aria-label="Shelf" hidden>
+      <button id="show-captures" role="tab" aria-selected="true" aria-controls="captures">Captures</button>
+      <button id="show-clips" role="tab" aria-selected="false" aria-controls="clips" tabindex="-1">Clipboard</button>
+    </nav>
+    <section id="captures" role="tabpanel" aria-labelledby="show-captures">
+      <header>
+        <h1>Captures</h1>
+        <button id="capture" title="Capture a region">New capture</button>
+        <button id="clear">Clear</button>
+      </header>
+      <main>
+        <ul id="cards" aria-label="Captures, newest first"></ul>
+        <p id="empty" hidden>Nothing here yet. Captures stay on the shelf until you have used them.</p>
+      </main>
+    </section>
+    <section id="clips" role="tabpanel" aria-labelledby="show-clips" hidden>
+      <header>
+        <h1>Clipboard</h1>
+        <button id="pause">Pause</button>
+        <button id="clear-clips">Clear</button>
+      </header>
+      <p id="clips-state"></p>
+      <main>
+        <ul id="clip-list" aria-label="Copied text, newest first"></ul>
+        <p id="clips-empty">Nothing here yet.</p>
+      </main>
+    </section>
+    <footer>
+      <p id="status" role="status"></p>
+      <p>Only in memory. Quitting Axio Capture clears the shelf.</p>
+    </footer>
+    <script type="module" src="/src/shelf/main.ts"></script>
+  </body>
+</html>

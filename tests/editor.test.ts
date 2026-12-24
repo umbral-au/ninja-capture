@@ -16,7 +16,12 @@ vi.mock("../src/shared/ipc", () => ({
   getSettings: vi.fn(), namingTokens: vi.fn(), pickSaveDir: vi.fn(),
   previewFileName: vi.fn(), setSettings: vi.fn(), startCapture: vi.fn(),
   editorDraft: vi.fn(), closeEditor: vi.fn(), onEditorClose: vi.fn(),
+  updateDraft: vi.fn(), keepCapture: vi.fn(), getToolkit: vi.fn(), setToolkit: vi.fn(),
 }));
+const toolkit: ipc.Toolkit = {
+  schema: 1, shelf_shortcut: null, island: false, clipboard: false, clipboard_paused: false,
+  clipboard_skip: ["Passwords"],
+};
 const settings: ipc.Settings = {
   after_capture: "edit", close_on_copy: true, close_on_save: false, save_dir: null,
   file_pattern: "capture-%datetime%", shortcut: "Alt+F9", launch_at_login: false,
@@ -26,6 +31,7 @@ const settings: ipc.Settings = {
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const status = () => element("status-text").textContent;
 const click = (id: string) => element(id).click();
+const nothingLeft = { clipboard: false, files: [] };
 const resolutions = new Map<string, EventTarget>();
 function moveToScale(scale: number) {
   const old = resolutions.get(`(resolution: ${window.devicePixelRatio}dppx)`);
@@ -35,6 +41,7 @@ function moveToScale(scale: number) {
 const context = {
   setTransform: vi.fn(), clearRect: vi.fn(), drawImage: vi.fn(), save: vi.fn(), restore: vi.fn(),
   strokeRect: vi.fn(), setLineDash: vi.fn(), fillStyle: "", fillRect: vi.fn(),
+  strokeText: vi.fn(), fillText: vi.fn(),
 };
 beforeAll(async () => {
   vi.stubGlobal("matchMedia", (query: string) => {
@@ -42,7 +49,7 @@ beforeAll(async () => {
     resolutions.set(query, events);
     return events;
   });
-  vi.mocked(ipc.editorDraft).mockResolvedValue({ id: 1, draft: null });
+  vi.mocked(ipc.editorDraft).mockResolvedValue({ id: 1, draft: null, exports: nothingLeft });
   vi.mocked(ipc.onEditorClose).mockImplementation(async (handler) => {
     requestClose = handler;
     return () => {};
@@ -53,7 +60,9 @@ beforeAll(async () => {
   vi.mocked(ipc.fetchBitmap).mockResolvedValue({ width: 128, height: 128, close: vi.fn() } as unknown as ImageBitmap);
   vi.mocked(ipc.getSettings).mockResolvedValue(settings);
   vi.mocked(ipc.setSettings).mockResolvedValue(settings);
-  vi.mocked(ipc.appInfo).mockResolvedValue({ version: "0.2.0", shortcut: "Alt+F9", save_dir: "/captures", default_save_dir: "/captures", settings_path: "/fixture/settings.json" });
+  vi.mocked(ipc.getToolkit).mockResolvedValue(toolkit);
+  vi.mocked(ipc.setToolkit).mockResolvedValue(toolkit);
+  vi.mocked(ipc.appInfo).mockResolvedValue({ version: "0.2.0", shortcut: "Alt+F9", save_dir: "/captures", default_save_dir: "/captures", settings_path: "/fixture/settings.json", wayland_command: null });
   vi.mocked(ipc.namingTokens).mockResolvedValue([]);
   vi.mocked(ipc.previewFileName).mockResolvedValue("/captures/example.png");
   await import("../src/editor/main");
@@ -64,10 +73,10 @@ beforeEach(() => { vi.mocked(ipc.exportPng).mockReset(); vi.mocked(ipc.setSettin
 
 test("attachment result renders a literal path and reveal uses the native action", async () => {
   const path = '/captures/<img src=x onerror=alert(1)>.axio-capture.json';
-  vi.mocked(ipc.exportPng).mockResolvedValue({ action: "handoff", path });
+  vi.mocked(ipc.exportPng).mockResolvedValue({ action: "handoff", path, picture: "/captures/one.png" });
   click("handoff");
   await vi.waitFor(() => expect(status()).toContain("Attachment ready"));
-  expect(ipc.exportPng).toHaveBeenCalledWith(expect.any(Blob), "handoff");
+  expect(ipc.exportPng).toHaveBeenCalledWith(expect.any(Blob), "handoff", 1, null);
   expect(element("status-text").querySelector("img")).toBeNull();
   const link = element("status-text").querySelector("a")!;
   expect(link.textContent).toBe(` ${path}`); link.click();
@@ -81,13 +90,13 @@ test("an in-flight export suppresses duplicate actions and unlocks after failure
   await vi.waitFor(() => expect(ipc.exportPng).toHaveBeenCalledTimes(1));
   reject(new Error("Disk full"));
   await vi.waitFor(() => expect(status()).toBe("Failed: Error: Disk full"));
-  vi.mocked(ipc.exportPng).mockResolvedValue({ action: "copy", path: null }); click("copy");
+  vi.mocked(ipc.exportPng).mockResolvedValue({ action: "copy", path: null, picture: null }); click("copy");
   await vi.waitFor(() => expect(status()).toBe("Copied to clipboard"));
   expect(ipc.exportPng).toHaveBeenCalledTimes(2);
 });
 
 test("cancelled save does not present a success path", async () => {
-  vi.mocked(ipc.exportPng).mockResolvedValue({ action: "cancelled", path: null }); click("save-as");
+  vi.mocked(ipc.exportPng).mockResolvedValue({ action: "cancelled", path: null, picture: null }); click("save-as");
   await vi.waitFor(() => expect(status()).toBe("Save cancelled"));
   expect(element("status-text").querySelector("a")).toBeNull();
 });
@@ -110,6 +119,130 @@ test("cancelled settings are not persisted; rejected settings stay editable", as
   expect(ipc.setSettings).toHaveBeenLastCalledWith(expect.objectContaining({ skip_move_prompt: true, check_updates: true }));
 });
 
+describe("shelf settings", () => {
+  const form = () => element<HTMLFormElement>("settings-form");
+  const input = (name: string) => form().elements.namedItem(name) as HTMLInputElement;
+  const submit = () => form().dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  beforeEach(async () => {
+    vi.mocked(ipc.getToolkit).mockReset().mockResolvedValue(toolkit);
+    vi.mocked(ipc.setToolkit).mockReset().mockResolvedValue(toolkit);
+    click("settings-cancel");
+    click("open-settings");
+    await vi.waitFor(() => expect(element<HTMLFieldSetElement>("toolkit").disabled).toBe(false));
+  });
+
+  test("they are saved apart from the settings older versions read", async () => {
+    expect(input("shelf_shortcut").value).toBe("");
+    expect(input("island").checked).toBe(false);
+    input("shelf_shortcut").value = " Alt+F8 ";
+    input("island").checked = true;
+    submit();
+    await vi.waitFor(() => expect(element("settings").hidden).toBe(true));
+    expect(ipc.setToolkit).toHaveBeenCalledExactlyOnceWith({ ...toolkit, shelf_shortcut: "Alt+F8", island: true });
+    expect(Object.keys(vi.mocked(ipc.setSettings).mock.lastCall![0])).toEqual(Object.keys(settings));
+  });
+
+  test("what changed elsewhere while the panel was open is kept", async () => {
+    vi.mocked(ipc.getToolkit).mockResolvedValue({ ...toolkit, clipboard_paused: true });
+    submit();
+    await vi.waitFor(() => expect(ipc.setToolkit).toHaveBeenCalledWith({ ...toolkit, clipboard_paused: true }));
+  });
+
+  test("clipboard history is off until it is ticked, with its limits beside it", async () => {
+    expect(input("clipboard").checked).toBe(false);
+    expect(input("clipboard_skip").value).toBe("Passwords");
+    expect(element("clipboard-help").textContent).toContain("can miss");
+    input("clipboard").checked = true;
+    input("clipboard_skip").value = "Passwords\n Mail \n\n";
+    submit();
+    await vi.waitFor(() => expect(ipc.setToolkit).toHaveBeenCalledExactlyOnceWith(
+      { ...toolkit, clipboard: true, clipboard_skip: ["Passwords", "Mail"] },
+    ));
+  });
+
+  test("an app excluded on the shelf stays excluded when other settings are saved", async () => {
+    vi.mocked(ipc.getToolkit).mockResolvedValue({ ...toolkit, clipboard_skip: ["Passwords", "Notes"] });
+    input("island").checked = true;
+    submit();
+    await vi.waitFor(() => expect(ipc.setToolkit).toHaveBeenCalledExactlyOnceWith(
+      { ...toolkit, island: true, clipboard_skip: ["Passwords", "Notes"] },
+    ));
+  });
+
+  test("an app excluded on the shelf stays excluded when the list was edited here too", async () => {
+    vi.mocked(ipc.getToolkit).mockResolvedValue({ ...toolkit, clipboard_skip: ["Passwords", "Notes"] });
+    input("clipboard_skip").value = "Mail";
+    submit();
+    await vi.waitFor(() => expect(ipc.setToolkit).toHaveBeenCalledExactlyOnceWith(
+      { ...toolkit, clipboard_skip: ["Mail", "Notes"] },
+    ));
+  });
+
+  test("an app taken off the list again does not come back with the next try", async () => {
+    vi.mocked(ipc.setSettings).mockRejectedValueOnce("No space left on device");
+    input("clipboard_skip").value = "Passwords\nMail ";
+    submit();
+    await vi.waitFor(() => expect(element("settings-error").hidden).toBe(false));
+    vi.mocked(ipc.getToolkit).mockResolvedValue({ ...toolkit, clipboard_skip: ["Passwords", "Mail"] });
+    input("clipboard_skip").value = "Passwords";
+    submit();
+    await vi.waitFor(() => expect(element("settings").hidden).toBe(true));
+    expect(ipc.setToolkit).toHaveBeenLastCalledWith({ ...toolkit, clipboard_skip: ["Passwords"] });
+  });
+
+  test("a refused shelf shortcut is explained and stays editable", async () => {
+    vi.mocked(ipc.setToolkit).mockRejectedValueOnce('"Alt+F9" already takes a capture');
+    input("shelf_shortcut").value = "Alt+F9";
+    submit();
+    await vi.waitFor(() => expect(element("settings-error").textContent).toContain("already takes a capture"));
+    expect(element("settings").hidden).toBe(false);
+    expect(input("shelf_shortcut").value).toBe("Alt+F9");
+  });
+
+  test("clipboard history can be turned off when the other settings cannot be saved", async () => {
+    vi.mocked(ipc.getToolkit).mockResolvedValue({ ...toolkit, clipboard: true });
+    vi.mocked(ipc.setSettings).mockRejectedValue("No space left on device");
+    click("settings-cancel");
+    click("open-settings");
+    await vi.waitFor(() => expect(input("clipboard").checked).toBe(true));
+    input("clipboard").checked = false;
+    input("clipboard_skip").value = "Passwords\nMail";
+    submit();
+    await vi.waitFor(() => expect(element("settings-error").hidden).toBe(false));
+    expect(ipc.setToolkit).toHaveBeenCalledExactlyOnceWith(
+      { ...toolkit, clipboard: false, clipboard_skip: ["Passwords", "Mail"] });
+    expect(element("settings-error").textContent).toBe(
+      "No space left on device. The shelf and clipboard settings are saved.");
+    expect(element("settings").hidden).toBe(false);
+
+    // The shelf lists another app before the next try, which must not undo it.
+    vi.mocked(ipc.getToolkit).mockResolvedValue({ ...toolkit, clipboard_skip: ["Passwords", "Mail", "Notes"] });
+    vi.mocked(ipc.setSettings).mockResolvedValue(settings);
+    submit();
+    await vi.waitFor(() => expect(element("settings").hidden).toBe(true));
+    expect(ipc.setToolkit).toHaveBeenLastCalledWith(
+      { ...toolkit, clipboard_skip: ["Passwords", "Mail", "Notes"] });
+  });
+
+  test("both problems are reported when neither can be saved", async () => {
+    vi.mocked(ipc.setSettings).mockRejectedValue("No space left on device");
+    vi.mocked(ipc.setToolkit).mockRejectedValue("disk full. Clipboard history is off, but only until Capture restarts.");
+    submit();
+    await vi.waitFor(() => expect(element("settings-error").textContent).toBe(
+      "No space left on device. disk full. Clipboard history is off, but only until Capture restarts."));
+  });
+
+  test("settings that could not be read are not replaced by blanks", async () => {
+    vi.mocked(ipc.getToolkit).mockRejectedValue(new Error("unavailable"));
+    click("settings-cancel");
+    click("open-settings");
+    expect(element<HTMLFieldSetElement>("toolkit").disabled).toBe(true);
+    submit();
+    await vi.waitFor(() => expect(element("settings").hidden).toBe(true));
+    expect(ipc.setToolkit).not.toHaveBeenCalled();
+  });
+});
+
 describe("drawing and exporting", () => {
   let captureId = 1;
   const canvas = () => element<HTMLCanvasElement>("canvas");
@@ -121,14 +254,20 @@ describe("drawing and exporting", () => {
 
   beforeEach(async () => {
     vi.mocked(ipc.closeEditor).mockReset().mockResolvedValue(undefined);
-    vi.mocked(ipc.editorDraft).mockResolvedValue({ id: ++captureId, draft: null });
+    vi.mocked(ipc.updateDraft).mockReset().mockResolvedValue(undefined);
+    vi.mocked(ipc.keepCapture).mockReset().mockResolvedValue(undefined);
+    vi.mocked(ipc.editorDraft).mockResolvedValue({ id: ++captureId, draft: null, exports: nothingLeft });
     element("status-text").textContent = "";
     await reload();
     expect(status()).toBe("Captured");
+    // The capture from the previous test is put away behind this one.
+    await new Promise(resolve => setTimeout(resolve));
+    vi.mocked(ipc.keepCapture).mockClear();
+    vi.mocked(ipc.updateDraft).mockClear();
     canvas().setPointerCapture = vi.fn();
     canvas().getBoundingClientRect = () => new DOMRect(0, 0, 64, 80);
     vi.mocked(canvas().toBlob).mockClear();
-    vi.mocked(ipc.exportPng).mockImplementation(async (_, action) => ({ action, path: null }));
+    vi.mocked(ipc.exportPng).mockImplementation(async (_, action) => ({ action, path: null, picture: null }));
     context.fillRect.mockClear();
     key("r");
   });
@@ -185,10 +324,10 @@ describe("drawing and exporting", () => {
     pointer("pointerup", 50, 55);
     click("undo");
     await requestClose();
-    expect(ipc.closeEditor).toHaveBeenCalledWith(captureId, expect.any(String));
+    expect(ipc.closeEditor).toHaveBeenCalledWith(captureId, expect.any(String), false);
     const saved = vi.mocked(ipc.closeEditor).mock.calls[0]![1];
     // A recreated webview has no cached image. Exercise loading from scratch.
-    vi.mocked(ipc.editorDraft).mockResolvedValue({ id: ++captureId, draft: saved });
+    vi.mocked(ipc.editorDraft).mockResolvedValue({ id: ++captureId, draft: saved, exports: nothingLeft });
     context.fillRect.mockClear();
     await reload();
     expect(status()).toBe("Draft restored");
@@ -210,7 +349,7 @@ describe("drawing and exporting", () => {
     await reload();
     expect(ipc.fetchBitmap).not.toHaveBeenCalled();
     expect(element<HTMLButtonElement>("undo").disabled).toBe(false);
-    vi.mocked(ipc.editorDraft).mockResolvedValue({ id: ++captureId, draft: null });
+    vi.mocked(ipc.editorDraft).mockResolvedValue({ id: ++captureId, draft: null, exports: nothingLeft });
     await reload();
     expect(status()).toBe("Captured");
     expect(element<HTMLButtonElement>("undo").disabled).toBe(true);
@@ -224,9 +363,9 @@ describe("drawing and exporting", () => {
     key("d");
     pointer("pointerdown", 4, 6);
     pointer("pointerup", 22, 31);
-    vi.mocked(ipc.exportPng).mockResolvedValueOnce({ action, path: null, close: true });
+    vi.mocked(ipc.exportPng).mockResolvedValueOnce({ action, path: null, picture: null, close: true });
     click(action);
-    await vi.waitFor(() => expect(ipc.closeEditor).toHaveBeenCalledWith(captureId, expect.stringContaining("redact")));
+    await vi.waitFor(() => expect(ipc.closeEditor).toHaveBeenCalledWith(captureId, expect.stringContaining("redact"), false));
   });
 
   test("a rejected close leaves the draft editable and retryable", async () => {
@@ -244,11 +383,11 @@ describe("drawing and exporting", () => {
   test("a late export cannot close the replacement capture", async () => {
     let complete!: () => void;
     vi.mocked(ipc.exportPng).mockImplementationOnce(() => new Promise(resolve => {
-      complete = () => resolve({ action: "save", path: "first.png", close: true });
+      complete = () => resolve({ action: "save", path: "first.png", picture: "first.png", close: true });
     }));
     click("save");
     await vi.waitFor(() => expect(ipc.exportPng).toHaveBeenCalledOnce());
-    vi.mocked(ipc.editorDraft).mockResolvedValue({ id: ++captureId, draft: null });
+    vi.mocked(ipc.editorDraft).mockResolvedValue({ id: ++captureId, draft: null, exports: nothingLeft });
     await reload();
     expect(status()).toBe("Captured");
     complete();
@@ -258,7 +397,7 @@ describe("drawing and exporting", () => {
   });
 
   test("a damaged draft never displays or exports the bare original", async () => {
-    vi.mocked(ipc.editorDraft).mockResolvedValue({ id: ++captureId, draft: '{"frames":[[0]],"current":0,"marks":[]}' });
+    vi.mocked(ipc.editorDraft).mockResolvedValue({ id: ++captureId, draft: '{"frames":[[0]],"current":0,"marks":[]}', exports: nothingLeft });
     context.drawImage.mockClear();
     await reload();
     expect(status()).toBe("Could not load the capture");
@@ -276,7 +415,7 @@ describe("drawing and exporting", () => {
     await reload();
     expect(element("canvas-wrap").hidden).toBe(false);
     await requestClose();
-    expect(ipc.closeEditor).toHaveBeenCalledWith(captureId, expect.stringContaining("redact"));
+    expect(ipc.closeEditor).toHaveBeenCalledWith(captureId, expect.stringContaining("redact"), false);
   });
 
   test("a drag blocks all outputs until a fresh command, including held shortcuts", async () => {
@@ -298,7 +437,7 @@ describe("drawing and exporting", () => {
     key("s", { ctrlKey: true, repeat: true });
     expect(canvas().toBlob).not.toHaveBeenCalled();
     key("s", { ctrlKey: true, shiftKey: true });
-    await vi.waitFor(() => expect(ipc.exportPng).toHaveBeenCalledExactlyOnceWith(expect.any(Blob), "save-as"));
+    await vi.waitFor(() => expect(ipc.exportPng).toHaveBeenCalledExactlyOnceWith(expect.any(Blob), "save-as", captureId, expect.stringContaining("rect")));
   });
 
   test.each(["Escape", "pointercancel", "lostpointercapture"])("%s drops only the active mark", (type) => {
@@ -378,5 +517,229 @@ describe("drawing and exporting", () => {
     expect(under).toBeLessThan(sample!);
     expect(over).toBeGreaterThan(paint!);
     context.fillRect.mockReset();
+  });
+
+  const cover = () => {
+    key("d");
+    pointer("pointerdown", 4, 6);
+    pointer("pointerup", 22, 31);
+  };
+
+  describe("the shelf", () => {
+    test("hears about every change, in order", async () => {
+      let first!: () => void;
+      vi.mocked(ipc.updateDraft).mockImplementationOnce(() => new Promise(resolve => { first = () => resolve(); }));
+      cover();
+      click("undo");
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(ipc.updateDraft).toHaveBeenCalledExactlyOnceWith(captureId, expect.stringContaining('"current":1'));
+      first();
+      await vi.waitFor(() => expect(ipc.updateDraft).toHaveBeenLastCalledWith(captureId, expect.stringContaining('"current":0')));
+    });
+
+    test("gets the marked capture with its picture before another one is loaded", async () => {
+      cover();
+      const marked = captureId;
+      vi.mocked(canvas().toBlob).mockClear();
+      vi.mocked(ipc.editorDraft).mockResolvedValue({ id: ++captureId, draft: null, exports: nothingLeft });
+      await reload();
+      expect(status()).toBe("Captured");
+      await vi.waitFor(() => expect(ipc.keepCapture).toHaveBeenCalledExactlyOnceWith(
+        expect.any(Blob), marked, expect.stringContaining("redact")));
+      expect(canvas().toBlob).toHaveBeenCalledOnce();
+    });
+
+    test("gets a picture only once it knows the marks in it", async () => {
+      let known!: () => void;
+      vi.mocked(ipc.updateDraft).mockImplementationOnce(() => new Promise(resolve => { known = () => resolve(); }));
+      cover();
+      const closing = requestClose();
+      await new Promise(resolve => setTimeout(resolve));
+      expect(canvas().toBlob).toHaveBeenCalled();
+      expect(ipc.keepCapture).not.toHaveBeenCalled();
+      known();
+      await closing;
+      expect(vi.mocked(ipc.keepCapture).mock.lastCall![2]).toBe(vi.mocked(ipc.updateDraft).mock.lastCall![1]);
+    });
+
+    test("keeps unfinished words when another capture arrives", async () => {
+      key("t");
+      pointer("pointerdown", 10, 10);
+      element<HTMLTextAreaElement>("text-input").value = "Half a thought";
+      vi.mocked(ipc.editorDraft).mockResolvedValue({ id: ++captureId, draft: null, exports: nothingLeft });
+      await reload();
+      await vi.waitFor(() => expect(ipc.keepCapture).toHaveBeenCalledWith(
+        expect.any(Blob), captureId - 1, expect.stringContaining("Half a thought")));
+    });
+
+    test("does not hear about an untouched capture that is replaced", async () => {
+      vi.mocked(ipc.editorDraft).mockResolvedValue({ id: ++captureId, draft: null, exports: nothingLeft });
+      await reload();
+      expect(status()).toBe("Captured");
+      expect(ipc.keepCapture).not.toHaveBeenCalled();
+    });
+
+    test("closing hands over the finished picture, and only Keep holds on to an untouched one", async () => {
+      await requestClose();
+      expect(ipc.keepCapture).not.toHaveBeenCalled();
+      expect(ipc.closeEditor).toHaveBeenLastCalledWith(captureId, null, false);
+      click("keep");
+      await vi.waitFor(() => expect(ipc.closeEditor).toHaveBeenLastCalledWith(captureId, null, true));
+      cover();
+      await requestClose();
+      expect(ipc.keepCapture).toHaveBeenCalledWith(expect.any(Blob), captureId, expect.stringContaining("redact"));
+    });
+
+    test("a picture refused on closing does not trap the user or lose the marks", async () => {
+      cover();
+      vi.mocked(ipc.keepCapture).mockRejectedValueOnce("A cover is missing");
+      await requestClose();
+      expect(ipc.closeEditor).toHaveBeenCalledWith(captureId, expect.stringContaining("redact"), false);
+    });
+
+    test("gets the picture again when marks changed and came back after a save", async () => {
+      cover();
+      click("save");
+      await vi.waitFor(() => expect(status()).toContain("Saved"));
+      click("undo");
+      click("redo");
+      await requestClose();
+      expect(ipc.keepCapture).toHaveBeenCalledExactlyOnceWith(
+        expect.any(Blob), captureId, expect.stringContaining("redact"));
+    });
+
+    test("closing one capture never closes the next one, which nobody has seen", async () => {
+      cover();
+      let kept!: () => void;
+      vi.mocked(ipc.keepCapture).mockImplementationOnce(() => new Promise(resolve => { kept = () => resolve(); }));
+      const closing = requestClose();
+      await vi.waitFor(() => expect(ipc.keepCapture).toHaveBeenCalledOnce());
+      vi.mocked(ipc.editorDraft).mockResolvedValue({ id: ++captureId, draft: null, exports: nothingLeft });
+      await reload();
+      kept();
+      await closing;
+      expect(ipc.closeEditor).not.toHaveBeenCalled();
+      expect(status()).toBe("Captured");
+    });
+
+    test("Keep waits while a mark is being drawn", () => {
+      pointer("pointerdown", 4, 6);
+      expect(element<HTMLButtonElement>("keep").disabled).toBe(true);
+      click("keep");
+      expect(ipc.closeEditor).not.toHaveBeenCalled();
+      pointer("pointercancel", 4, 6);
+      expect(element<HTMLButtonElement>("keep").disabled).toBe(false);
+    });
+  });
+
+  describe("a cover added after the picture left", () => {
+    test("says the clipboard still has the uncovered copy", async () => {
+      click("copy");
+      await vi.waitFor(() => expect(status()).toBe("Copied to clipboard"));
+      cover();
+      expect(status()).toContain("The picture you copied does not have it");
+    });
+
+    test("names the picture of an attachment, not the manifest beside it", async () => {
+      vi.mocked(ipc.exportPng).mockResolvedValueOnce({
+        action: "handoff", path: "/captures/one.axio-capture.json", picture: "/captures/one.png",
+      });
+      click("handoff");
+      await vi.waitFor(() => expect(status()).toContain("one.axio-capture.json"));
+      cover();
+      expect(status()).toContain("/captures/one.png");
+      expect(status()).not.toContain("axio-capture.json");
+    });
+
+    test("names the files saved without it, also after reopening", async () => {
+      vi.mocked(ipc.editorDraft).mockResolvedValue({
+        id: ++captureId, draft: null, exports: { clipboard: false, files: ["/captures/<b>one</b>.png"] },
+      });
+      await reload();
+      cover();
+      expect(status()).toContain("/captures/<b>one</b>.png");
+      expect(element("status-text").querySelector("b")).toBeNull();
+      expect(status()).not.toContain("The picture you copied");
+    });
+
+    test("stays quiet when nothing left before it", () => {
+      cover();
+      expect(status()).toBe("Redaction applied. Check the image before exporting.");
+    });
+  });
+
+  test("undoing a cover says that what was under it shows again", () => {
+    cover();
+    click("undo");
+    expect(status()).toContain("shows again");
+    click("redo");
+    expect(status()).toBe("Redone");
+  });
+
+  test("the short toolbar keeps every tool one step away", () => {
+    const tools = element("tools");
+    const more = element<HTMLButtonElement>("more");
+    const extra = tools.querySelectorAll("[data-extra]");
+    expect([...extra].map(button => (button as HTMLElement).dataset.tool)).toEqual(["line", "ellipse", "pen", "highlight", "blur"]);
+    if (more.getAttribute("aria-expanded") === "true") click("more");
+    expect(tools.classList.contains("compact")).toBe(true);
+    key("p");
+    expect(tools.classList.contains("compact")).toBe(false);
+    expect(more.getAttribute("aria-expanded")).toBe("true");
+    click("more");
+    expect(tools.classList.contains("compact")).toBe(false);
+    expect(status()).toContain("Pick another tool first");
+    key("r");
+    click("more");
+    expect(tools.classList.contains("compact")).toBe(true);
+  });
+
+  test("every tool has a name a screen reader can say", () => {
+    for (const button of document.querySelectorAll<HTMLElement>("#toolbar button")) {
+      const name = button.getAttribute("aria-label") ?? button.textContent!.trim();
+      expect(name, button.outerHTML).toMatch(/^[A-Z][a-z]{2}/);
+    }
+  });
+
+  describe("without a pointer", () => {
+    test("a cover can be placed, moved, resized and applied", () => {
+      key("d");
+      key("Enter");
+      // In the middle, two fifths wide and a quarter high.
+      expect(context.fillRect).toHaveBeenLastCalledWith(38, 48, 52, 32);
+      expect(element<HTMLButtonElement>("copy").disabled).toBe(true);
+      key("ArrowLeft");
+      key("ArrowUp");
+      expect(context.fillRect).toHaveBeenLastCalledWith(30, 40, 52, 32);
+      key("ArrowRight", { shiftKey: true });
+      key("ArrowDown", { shiftKey: true });
+      expect(context.fillRect).toHaveBeenLastCalledWith(30, 40, 60, 40);
+      key("ArrowLeft", { altKey: true });
+      expect(context.fillRect).toHaveBeenLastCalledWith(29, 40, 60, 40);
+      key("Enter");
+      expect(status()).toContain("Redaction applied");
+      expect(element<HTMLButtonElement>("copy").disabled).toBe(false);
+    });
+
+    test("a mark stays inside the picture and Escape drops it", () => {
+      key("d");
+      key("Enter");
+      for (let i = 0; i < 40; i++) key("ArrowLeft");
+      expect(context.fillRect).toHaveBeenLastCalledWith(0, 48, 52, 32);
+      for (let i = 0; i < 40; i++) key("ArrowRight", { shiftKey: true });
+      expect(context.fillRect).toHaveBeenLastCalledWith(0, 48, 128, 32);
+      key("Escape");
+      expect(element<HTMLButtonElement>("undo").disabled).toBe(true);
+      expect(element<HTMLButtonElement>("copy").disabled).toBe(false);
+    });
+
+    test("Return still presses the button that has the focus", () => {
+      key("d");
+      context.fillRect.mockClear();
+      element("save").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      expect(context.fillRect).not.toHaveBeenCalled();
+      expect(element<HTMLButtonElement>("copy").disabled).toBe(false);
+    });
   });
 });

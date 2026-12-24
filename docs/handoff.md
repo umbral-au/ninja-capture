@@ -3,8 +3,9 @@
 This source is version 0.2.1. It has the unreleased
 [0.2.0 changes](../CHANGELOG.md#020-unreleased) (manual Redact, export
 safeguards, draft recovery and display fixes) and the unreleased
-[0.2.1 macOS fixes](../CHANGELOG.md#021-unreleased) to moving, updating and
-Screen Recording permission. The [September 5 release
+[0.2.1 changes](../CHANGELOG.md#021-unreleased): the shelf, the island and
+clipboard history, and the macOS fixes to moving, updating and Screen Recording
+permission. The [September 5 release
 verification](change-set-2026-09-05.md#public-release-verification) applies
 to v0.1.1.
 
@@ -18,7 +19,8 @@ that exists yet. By owner decision the first cut is the ShareX basics, and
 they ship first.
 
 Stack: Tauri 2, Rust for everything that touches the OS, plain TypeScript
-and Vite for the two web pages (overlay, editor). No frontend framework.
+and Vite for the web pages (overlay, editor, shelf, island). No frontend
+framework.
 Apache-2.0, public from day one.
 
 ## Where everything is
@@ -28,8 +30,8 @@ Apache-2.0, public from day one.
 | Source | [umbral-au/ninja-capture](https://github.com/umbral-au/ninja-capture), branch `main` |
 | Published release | [Axio Capture v0.1.1](https://github.com/umbral-au/ninja-capture/releases/tag/v0.1.1) |
 | Update feed | `https://github.com/umbral-au/ninja-capture/releases/latest/download/latest.json`, declared in `src-tauri/tauri.conf.json` under `plugins.updater` |
-| Updater signing key | Private: `~/.tauri/axio-capture.key` on the owner's Mac (no password); backed up as a note in Proton Pass, vault **Umbra**, "axio-capture updater signing key"; set as repository secret `TAURI_SIGNING_PRIVATE_KEY`. Public half is in `tauri.conf.json`. **Losing the private key means no installed copy can ever update again.** |
-| Code-signing identity | `Developer ID Application: KIAN PHILIP WATKINS (N7447R8KW2)` in the owner's login Keychain; verified September 5 signed build, expires September 6, 2031. The Apple Silicon 0.1.1 candidate is notarized/stapled through the reviewed one-off release workflow. CI still has no Developer ID certificate secrets; its macOS outputs require replacement or separate signing/notarization. |
+| Updater signing key | Private: held by the owner, with a private backup, and set as repository secret `TAURI_SIGNING_PRIVATE_KEY`. Public half is in `tauri.conf.json`. **Losing the private key means no installed copy can ever update again.** |
+| Code-signing identity | The owner's Developer ID Application certificate; verified September 5 signed build, expires September 6, 2031. The Apple Silicon 0.1.1 candidate is notarized/stapled through the reviewed one-off release workflow. CI still has no Developer ID certificate secrets; its macOS outputs require replacement or separate signing/notarization. |
 | Installed copy | `/Applications/Axio Capture.app` on the owner's Mac, a local signed build of 0.1.0 |
 | Settings file | `~/Library/Application Support/me.umbra.axio-capture/settings.json` (macOS); platform config dir elsewhere |
 | Captures | `~/Pictures/Axio Capture` by default; configurable |
@@ -49,12 +51,13 @@ capture, `axio-capture --open shot.png` opens a file in the editor. That is
 also how to poke it from a terminal.
 
 Signed local release, which is the form that keeps the macOS Screen
-Recording grant across rebuilds:
+Recording grant across rebuilds. `UPDATER_KEY` is the path of the key file
+and `UPDATER_KEY_PASSWORD` its password, if it has one:
 
 ```bash
-APPLE_SIGNING_IDENTITY="Apple Development: KIAN PHILIP WATKINS (48XQCW9X5U)" \
-  TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/axio-capture.key)" \
-  TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" pnpm app:build
+APPLE_SIGNING_IDENTITY="Apple Development: Your Name (TEAMID)" \
+  TAURI_SIGNING_PRIVATE_KEY="$(cat "$UPDATER_KEY")" \
+  TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$UPDATER_KEY_PASSWORD" pnpm app:build
 ```
 
 Install it with quit, `rm -rf "/Applications/Axio Capture.app"`, `cp -R` from
@@ -105,32 +108,61 @@ Read `AGENTS.md` for the module map. The shape:
   monitor, positioned through the *builder* in logical units (setting
   position then size after creation pushes the top edge off-screen on
   macOS), raised to screen-saver level to cover the menu bar. Revealed only
-  once the page has drawn the frozen screen.
+  once the page has drawn the frozen screen. One display takes the keyboard,
+  chosen before any page loads: the one with the pointer, or else the first.
 - **Editor** (`src/editor/main.ts`) draws the bitmap and annotations from
   undoable snapshots. Redact covers whole image pixels before any Blur
   samples them and again above the finished annotations. A drag belongs
   to one pointer. It blocks all four editor exports until release or
-  cancellation. Closing keeps the original crop and editable history in
-  memory for the current capture. Replacing the image replaces both.
+  cancellation. Closing keeps the original crop and editable history on the
+  shelf. The keyboard places the same marks as a pointer.
   A display scale change can happen without a window resize. The editor
   watches both and refits the preview and active text box while keeping
   the canvas bitmap at its original dimensions.
+- **Pictures** (`picture.rs`): `Original` is what was captured, `Final` is what
+  may leave. `press` makes a `Final` after it has read the covers from the
+  draft's own marks and found every one of them solid in the flattened PNG.
+- **Shelf** (`shelf.rs`, `shelf_window.rs`, `src/shelf/main.ts`): captures with
+  their marks, in memory. The rules are in `shelf.rs` and have no window or
+  clock in them. The page gets finished thumbnails and counts, nothing else.
+  Pictures, copies and saves take a while and are answered late: `keep` refuses
+  a picture whose marks are no longer the shelf's, and `settle` ignores a copy
+  made before the latest marks (`Edition`).
+- **Island** (`island.rs`, `src/island/main.ts`): a count and a click that
+  opens the shelf, on the main display of a Mac. It exists only while it is
+  turned on, and `overlay.rs` hides it before a capture and brings it back
+  when the selection ends.
+- **Clipboard history** (`clips.rs`, `secrets.rs`, `clipboard.rs`,
+  `src/shelf/clips.ts`): the first two are the rules and never touch the
+  system; `Board` is what they may ask of it. `clipboard.rs` compares the
+  pasteboard's change count twice a second, on its own thread, only while the
+  history is on. Every pause or restart is a new session, so something read
+  before a pause cannot arrive after it. `Watch` notes every app seen in front
+  since the last look, and a copy belongs to all of them.
 - **IPC** (`commands.rs`, `src/shared/ipc.ts`): images cross as raw bytes,
-  never base64. Export takes a raw PNG body with the action in a header.
+  never base64. Export takes the marks and the PNG made from them in one raw
+  body (`unframe`), with the action and the capture in headers.
   The editor fetches draft metadata first and requests matching PNG bytes
   by capture ID. A stale close cannot attach edits to a different image.
 - **Settings** (`settings.rs`): one JSON file, `#[serde(default)]` on every
   field. `apply_system` pushes the login item and the Dock policy.
   `commit` registers a new hotkey before writing the file and puts the old
   one back if either step fails.
+- **Shelf settings** (`toolkit.rs`): `toolkit.json`, with a schema number,
+  written to a new file and renamed. Unreadable files are set aside and
+  everything in them is off. `commit` puts a pause, an off or a longer skip list
+  to work before it binds the shortcut or writes the file, and keeps it when
+  either fails. What a change allows waits until both have worked.
+- **Shortcuts** (`hotkey.rs`): one per action. The new one is registered before
+  the old one goes, and two actions cannot share one.
 - **Naming** (`naming.rs`): `%year%/%month%/shot-%time%` patterns; unknown
   tokens survive verbatim so typos are visible. Names are checked after `\`
   becomes `/`, both as typed and once expanded. Automatic saves claim a name
   with `export::save_new` (exclusive create, `-2`, `-3`, ... or the next
   `%n%`), so they never replace a file; Save As still may.
 - **Ending the process** (`ending.rs`, `discard.rs`, `selection.rs`): one
-  update, move or relaunch at a time, a warning before an open capture is
-  lost, and turns between region selections and installs.
+  update, move or relaunch at a time, a warning before captures on the shelf
+  are lost, and turns between region selections and installs.
 - **Updater** (`updater.rs`), **permission** (`permission.rs`), **install**
   (`install.rs`), **hotkey**, **tray**, **cli**: each a small file.
 
@@ -151,7 +183,8 @@ Read `AGENTS.md` for the module map. The shape:
   in `setup` (tao applies it after setup, so a runtime call there is
   overwritten).
 - **Close destroys the window.** Manual and successful automatic closes
-  store the draft before destroying the webview. No draft file is written.
+  store the draft on the shelf before destroying the webview. No draft file
+  is written.
   On macOS, yield focus through AppKit when Capture is still active. If a
   selection interrupted editing, cancelling it restores that editor.
 - **Signed with an Apple Development identity.** macOS ties the Screen
@@ -173,8 +206,40 @@ Read `AGENTS.md` for the module map. The shape:
   Without one there is no extra prompt. The dialog plugin reports Escape, the
   close button and an alert that failed to open as the last button, so the
   last button is Cancel, never the one that discards. macOS gives Escape only
-  to a button with that exact title. Quit in the tray menu and macOS's own
-  Quit & Reopen end the app without this check.
+  to a button with that exact title. Quit in the tray and in the Mac menu ask
+  through `ending::quit`, which never waits for a selection, an update or a
+  move. Quit in the Dock menu and the app switcher, macOS's own Quit & Reopen
+  and logging out still end the app without this check: the locked tao 0.35.3
+  has no `applicationShouldTerminate`. This is from reading its source.
+- **What counts as something to lose is a counter, not a capture.**
+  `Shelf::at_risk` is `None` once everything is copied, saved or let go, and
+  otherwise a number that rises when there is more to lose. A person who
+  agreed to lose what was there is asked again only if something was added.
+- **On Linux a copy ends with this process.** X11 keeps no clipboard of its own,
+  so `export::serving` is true until another program copies. Until then the
+  last copy counts as something to lose unless the same picture was saved, also
+  after its capture has left the shelf. A clipboard manager may keep the copy,
+  but Capture cannot tell.
+- **Commands, shortcuts and second launches build no window themselves.** Tauri
+  documents a hang on Windows when one is built inside them, and the shortcut
+  plugin holds its lock while it calls us. Edit on the shelf is an `async`
+  command, and the shelf shortcut and a second launch each start a thread.
+  This is from reading the sources; nobody has run it on Windows.
+- **New settings stay out of `settings.json`.** 0.2.1 replaces that file with
+  defaults when it meets a value it does not know, so somebody going back
+  would lose their shortcut and folder.
+- **The island is a plain window below the notch.** It uses no private calls,
+  no permission and no mouse watcher. macOS does not say whether it uses the
+  notch itself, so the island is off by default and the panel says when to
+  leave it off. Rounded corners would need a private transparency setting.
+- **Clipboard history reads the text last.** The private marks and the app in
+  front are checked first, so most secrets are refused unread. The patterns in
+  `secrets.rs` err towards skipping. No pattern recognises a passphrase of
+  ordinary words, and Settings says so.
+- **The clipboard is read off the main thread.** macOS may show a question
+  first, and the read waits for the answer.
+- **A full shelf refuses before the screen freezes.** Refusing afterwards
+  would leave the new capture with nowhere to go.
 - **Selections and installs take turns.** `Selection` is free, selecting or
   held. `discard::guard` waits for a selection to end, then holds new ones off
   until the work is over, or for good when the process is about to end. The
@@ -226,11 +291,99 @@ window without clicking it. Reopen the editor, check the mask before
 export, undo and redo it, and compare the reopened output pixel for pixel.
 Opening a new image must start with no marks or undo history.
 
+**Shelf check, not run yet.** Everything below has unit tests with synthetic
+pictures only. On an isolated Mac: copy and save a covered capture and confirm
+`press` accepts the colour WebKit really writes (it allows ±3 per channel, but
+only one colour throughout a cover). Fill the shelf with unused captures and
+check that the next one is refused before the screen freezes. Check that the
+shelf and editor never appear in a capture. Take, cover and copy a region with
+the keyboard alone, using Tab to change display. Check that the editor opens
+beside the region on each display, and that closing either returns focus.
+Press ⌘Q with the editor open and with only the shelf open. **Keep** an
+untouched capture, open Settings from the tray, close the window and check that
+Quit still warns. With two displays, check that the overlay under the pointer
+takes the keyboard, that the other one appears without taking it, and that a
+frame placed at once stays.
+
+On Windows: with the editor closed, choose Edit on the shelf. Press the shelf
+shortcut twice quickly. Start Capture a second time with `--shelf` and with
+`--open` while no window is open. None of these may freeze the app. On Linux:
+copy a capture, choose Quit before pasting and check that it warns. Then copy
+something in another program and check that Quit no longer does.
+
+**Island check, not run yet.** On a Mac with a notch and on one without: it
+touches the notch or sits under the menu bar, stays out of full-screen apps,
+and never interrupts typing when it appears. It stays on show after the shelf
+closes and the focus goes back, is absent from captures, and follows the main
+display when one is unplugged or rearranged.
+
+**Clipboard check, not run yet.** Use an isolated Mac account with made-up
+text, never a personal clipboard. Turn the history on and check what macOS
+asks, and what the shelf says after Allow, after Don't Allow and with access
+denied in System Settings. Copy from a password manager with a made-up entry:
+the count rises and the text appears nowhere. List an app without private
+marks, copy in it and press ⌘Tab at once: the text must not appear. Leave the
+system's question open, copy in the listed app, switch away and then answer.
+Copy during a pause, resume, and check that it never appears. Make the settings
+folder read-only, pause, and check that the shelf says it is paused until a
+restart. Leave the history on for an hour and watch the memory. Quit, then
+search the settings folder for the copied text.
+
 **Display scale check.** Move the editor from 2× to 1× and back at a fixed
 window size. A 1280 × 640 image in a 1100 × 604 stage should occupy
 640 × 320, then 1068 × 534, then 640 × 320 CSS pixels. Compare the saved
 PNGs pixel for pixel. Repeat with unfinished text and check that it
 stays editable at the same image coordinates.
+
+**First start check, not run yet.** Unit tests cover the decisions and the
+texts, and saving was tried on a full disk image on macOS. The rest needs a
+fresh account or virtual machine, with no permission or setting left behind.
+
+On every system:
+
+1. Start Capture for the first time. The editor opens and says how to
+   capture. Close it and capture with the shortcut. The next start shows
+   nothing.
+2. Fill the disk. **Save**, **Save as…** over an old picture and **Export
+   attachment** say there is no space, and the old picture still opens. Free
+   some space: all three work without a new capture.
+3. Put a second display left of or above the first, with another scale. The
+   frozen screen fits each one exactly and a region from each is sharp. Unplug
+   one during a selection: `Esc` still ends it and the next capture works.
+
+Windows, and Linux on X11:
+
+4. Let another program hold the shortcut, then start Capture. It starts and
+   says so. The editor does not tell you to press it. Close the other program
+   and save Settings unchanged: the shortcut works. Repeat with a new shortcut:
+   it works at once and the next start is quiet. macOS lets several apps share a shortcut, so there both
+   react and no message appears.
+
+macOS:
+
+5. Capture without the permission and choose **Not now**. The next capture
+   asks again. Turn it on within five minutes: Capture relaunches by itself.
+   Repeat and turn it on later than that: the next capture relaunches. Then
+   check that a capture shows windows and not only the wallpaper.
+6. Open the app from Downloads. The offer to move it comes before the first
+   window, and that window opens once from the moved copy.
+7. With no window open, open Capture again in Finder. The editor opens.
+8. Save to an SMB share with **Save as…**, over an old file too, and with
+   Auto-Save.
+
+Windows:
+
+9. Capture while Windows asks for administrator permission. Capture says why
+   it could not and works again afterwards.
+
+Linux:
+
+10. On GNOME and KDE with Wayland, bind the command the first window names. Quit
+    Capture and press the shortcut: it starts and captures. Press it again: it
+    captures again. Do the same with the AppImage. Refuse the desktop's question
+    about screenshots: it asks once, also with two displays, and Capture says
+    what to do. Allow it: the next capture works.
+11. On a desktop without tray icons, start Capture a second time. It captures.
 
 ### Historical release checks
 
@@ -252,7 +405,7 @@ Later keeps the new capture. Close an overlay with Alt+F4 on Windows and take
 another capture.
 
 Not run anywhere: the Windows and Linux installers. Wayland is the least
-certain (portal capture, GlobalShortcuts portal for the hotkey).
+certain (portal capture, and no capture shortcut).
 
 Proven September 5: an isolated 0.1.0 fixture accepted a signed localhost update
 to 0.1.1 and rejected a tampered archive. The final Apple Silicon candidate is

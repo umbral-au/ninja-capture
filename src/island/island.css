@@ -1,0 +1,29 @@
+/* Black, so it reads as one piece with the notch. */
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #000;
+}
+
+button {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #f4f4f5;
+  font: 11px/1 system-ui, -apple-system, sans-serif;
+  cursor: pointer;
+}
+
+button[data-waiting="true"] {
+  color: #b9a8ff;
+  font-weight: 600;
+}
+
+button:hover {
+  background: #26262b;
+}

@@ -4,7 +4,20 @@ use image::{ExtendedColorType, ImageEncoder, RgbaImage};
 
 use crate::state::{Screen, ScreenGeometry};
 
-/// Capture every monitor.
+/// What to try when no display could be read. macOS checks the permission
+/// first, so this is for the cases that check cannot see.
+pub const REFUSED: &str = if cfg!(target_os = "macos") {
+    "Allow Axio Capture under System Settings → Privacy & Security → Screen Recording."
+} else if cfg!(target_os = "linux") {
+    "If your desktop asked whether Axio Capture may take a screenshot, allow it and capture \
+     again. On Wayland the desktop needs a screenshot portal."
+} else {
+    "Windows hides the screen from apps while it is locked or asks for permission. Capture again \
+     afterwards."
+};
+
+/// Capture every monitor that can be read. One that is asleep or was just
+/// unplugged does not stop the others.
 ///
 /// Geometry units differ by platform and the overlay code relies on it:
 /// xcap reports macOS monitors in logical points (`CGDisplayBounds`) and
@@ -17,8 +30,7 @@ pub fn grab_screens() -> Result<Vec<Screen>> {
         anyhow::bail!("no monitors found");
     }
 
-    let mut captured = Vec::with_capacity(monitors.len());
-    for (index, monitor) in monitors.iter().enumerate() {
+    let read = |(index, monitor): (usize, &xcap::Monitor)| {
         let name = monitor
             .name()
             .unwrap_or_else(|_| format!("monitor {index}"));
@@ -43,8 +55,12 @@ pub fn grab_screens() -> Result<Vec<Screen>> {
             image.width(),
             image.height()
         );
-        captured.push((geometry, image));
-    }
+        Ok((geometry, image))
+    };
+    // On Wayland the desktop is asked for each display. After a refusal it
+    // would only ask the same question again.
+    let one_refusal = crate::start::on_wayland();
+    let captured = readable(monitors.iter().enumerate().map(read), one_refusal)?;
 
     // Encoding is the slow part; do the monitors in parallel.
     let handles: Vec<_> = captured
@@ -71,6 +87,29 @@ pub fn grab_screens() -> Result<Vec<Screen>> {
         );
     }
     Ok(screens)
+}
+
+/// Leave out what failed, unless everything did. With `one_refusal` nothing is
+/// tried after the first failure.
+fn readable<T>(results: impl Iterator<Item = Result<T>>, one_refusal: bool) -> Result<Vec<T>> {
+    let mut good = Vec::new();
+    let mut first_error = None;
+    for result in results {
+        match result {
+            Ok(value) => good.push(value),
+            Err(error) => {
+                eprintln!("axio-capture: {error:#}");
+                first_error.get_or_insert(error);
+                if one_refusal {
+                    break;
+                }
+            }
+        }
+    }
+    match first_error {
+        Some(error) if good.is_empty() => Err(error),
+        _ => Ok(good),
+    }
 }
 
 /// Fast PNG: these bytes only cross the local IPC bridge. The file the user
@@ -172,6 +211,31 @@ mod tests {
             width,
             height,
         }
+    }
+
+    #[test]
+    fn a_display_that_cannot_be_read_does_not_stop_the_others() {
+        let asleep = || Err(anyhow::anyhow!("capturing the second display"));
+        let read = |results: Vec<Result<u8>>| readable(results.into_iter(), false);
+        assert_eq!(
+            read(vec![asleep(), Ok(1), asleep(), Ok(2)]).unwrap(),
+            [1, 2]
+        );
+        let error = read(vec![asleep(), Err(anyhow::anyhow!("another"))]).unwrap_err();
+        assert_eq!(error.to_string(), "capturing the second display");
+    }
+
+    #[test]
+    fn a_refusal_on_wayland_is_not_followed_by_the_same_question() {
+        let mut asked = 0;
+        let mut ask = |answers: Vec<Result<u8>>| {
+            asked = 0;
+            readable(answers.into_iter().inspect(|_| asked += 1), true).map(|got| (got, asked))
+        };
+        let refused = || Err(anyhow::anyhow!("refused"));
+        assert!(ask(vec![refused(), Ok(2)]).is_err());
+        assert_eq!(ask(vec![Ok(1), refused(), Ok(3)]).unwrap(), (vec![1], 2));
+        assert_eq!(ask(vec![Ok(1), Ok(2)]).unwrap(), (vec![1, 2], 2));
     }
 
     #[test]

@@ -1,7 +1,8 @@
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
+
+use crate::picture::Final;
 
 /// The configured folder, or the default.
 pub fn save_dir(settings: &crate::settings::Settings) -> PathBuf {
@@ -50,7 +51,7 @@ pub fn png_dimensions(png: &[u8]) -> (u32, u32) {
 /// truncated, a symbolic link is never followed, and two saves racing for
 /// one name both succeed under different names.
 pub fn save_new(
-    png: &[u8],
+    picture: &Final,
     settings: &crate::settings::Settings,
     width: u32,
     height: u32,
@@ -66,41 +67,47 @@ pub fn save_new(
             std::fs::create_dir_all(parent)
                 .with_context(|| format!("creating {}", parent.display()))?;
         }
-        let mut file = match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+        match crate::disk::create(&path, picture.png()) {
+            Ok(()) => return Ok(path),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(error) => {
-                return Err(error).with_context(|| format!("creating {}", path.display()));
+                return Err(error).with_context(|| format!("writing {}", path.display()));
             }
-        };
-        if let Err(error) = file.write_all(png).and_then(|()| file.sync_all()) {
-            drop(file);
-            // The name is ours; leave no half-written capture behind.
-            let _ = std::fs::remove_file(&path);
-            return Err(error).with_context(|| format!("writing {}", path.display()));
         }
-        return Ok(path);
     }
     bail!("every numbered name for this pattern is taken")
 }
 
 /// Write to a path the user picked in the Save As dialog, replacing what is
 /// there: the dialog has already asked whether to overwrite.
-pub fn save(png: &[u8], path: &Path) -> Result<()> {
+pub fn save(picture: &Final, path: &Path) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("creating {}", parent.display()))?;
     }
-    std::fs::write(path, png).with_context(|| format!("writing {}", path.display()))
+    crate::disk::replace(path, picture.png()).with_context(|| format!("writing {}", path.display()))
 }
 
-/// Put the PNG on the clipboard as an image.
-pub fn copy(png: &[u8]) -> Result<()> {
-    let decoded = image::load_from_memory_with_format(png, image::ImageFormat::Png)
+/// Copies this process still answers for. X11 has no clipboard of its own: the
+/// program that filled it hands the picture out until another one copies.
+#[cfg(target_os = "linux")]
+static SERVING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Whether the last copy is lost when this process ends.
+pub fn serving() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        SERVING.load(std::sync::atomic::Ordering::SeqCst) > 0
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
+/// Put the picture on the clipboard as an image.
+pub fn copy(picture: &Final) -> Result<()> {
+    let decoded = image::load_from_memory_with_format(picture.png(), image::ImageFormat::Png)
         .context("decoding png for the clipboard")?
         .into_rgba8();
     let (width, height) = decoded.dimensions();
@@ -110,24 +117,23 @@ pub fn copy(png: &[u8]) -> Result<()> {
         bytes: std::borrow::Cow::Owned(decoded.into_raw()),
     };
 
+    let mut clipboard = arboard::Clipboard::new().context("opening the clipboard")?;
+    #[cfg(target_os = "linux")]
+    let again = data.clone();
+    clipboard.set_image(data).context("writing the clipboard")?;
     #[cfg(target_os = "linux")]
     {
-        // X11 and Wayland clipboards are served by the owning process; this
-        // thread keeps the offer alive until another program takes ownership.
+        use arboard::SetExtLinux;
+        use std::sync::atomic::Ordering;
+        SERVING.fetch_add(1, Ordering::SeqCst);
+        // Waiting is only possible while setting, and hides a failure until
+        // another copy has replaced this one. So this sets it a second time.
         std::thread::spawn(move || {
-            use arboard::SetExtLinux;
-            if let Ok(mut clipboard) = arboard::Clipboard::new() {
-                let _ = clipboard.set().wait().image(data);
-            }
+            let _ = clipboard.set().wait().image(again);
+            SERVING.fetch_sub(1, Ordering::SeqCst);
         });
-        Ok(())
     }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let mut clipboard = arboard::Clipboard::new().context("opening the clipboard")?;
-        clipboard.set_image(data).context("writing the clipboard")?;
-        Ok(())
-    }
+    Ok(())
 }
 
 pub fn reveal(path: &Path) -> Result<()> {
@@ -179,7 +185,7 @@ mod tests {
     fn auto_save_never_overwrites_an_existing_file() {
         let dir = scratch();
         std::fs::write(dir.join("shot.png"), b"old").unwrap();
-        let path = save_new(b"new", &settings_in(&dir, "shot"), 1, 1).unwrap();
+        let path = save_new(&Final::fixture(b"new"), &settings_in(&dir, "shot"), 1, 1).unwrap();
         assert_eq!(path, dir.join("shot-2.png"));
         assert_eq!(std::fs::read(dir.join("shot.png")).unwrap(), b"old");
         assert_eq!(std::fs::read(&path).unwrap(), b"new");
@@ -190,8 +196,8 @@ mod tests {
     fn two_saves_with_the_default_pattern_keep_both() {
         let dir = scratch();
         let settings = settings_in(&dir, crate::naming::DEFAULT_PATTERN);
-        let first = save_new(b"one", &settings, 1, 1).unwrap();
-        let second = save_new(b"two", &settings, 1, 1).unwrap();
+        let first = save_new(&Final::fixture(b"one"), &settings, 1, 1).unwrap();
+        let second = save_new(&Final::fixture(b"two"), &settings, 1, 1).unwrap();
         assert_ne!(first, second);
         assert_eq!(std::fs::read(&first).unwrap(), b"one");
         assert_eq!(std::fs::read(&second).unwrap(), b"two");
@@ -202,7 +208,13 @@ mod tests {
     fn numbered_patterns_skip_taken_numbers() {
         let dir = scratch();
         std::fs::write(dir.join("shot-1.png"), b"old").unwrap();
-        let path = save_new(b"new", &settings_in(&dir, "shot-%n%"), 1, 1).unwrap();
+        let path = save_new(
+            &Final::fixture(b"new"),
+            &settings_in(&dir, "shot-%n%"),
+            1,
+            1,
+        )
+        .unwrap();
         assert_eq!(path, dir.join("shot-2.png"));
         assert_eq!(std::fs::read(dir.join("shot-1.png")).unwrap(), b"old");
         std::fs::remove_dir_all(&dir).unwrap();
@@ -215,7 +227,12 @@ mod tests {
         let saves: Vec<_> = (0..8u8)
             .map(|index| {
                 let settings = settings.clone();
-                std::thread::spawn(move || (index, save_new(&[index], &settings, 1, 1).unwrap()))
+                std::thread::spawn(move || {
+                    (
+                        index,
+                        save_new(&Final::fixture(&[index]), &settings, 1, 1).unwrap(),
+                    )
+                })
             })
             .collect();
         let mut paths = Vec::new();
@@ -238,7 +255,7 @@ mod tests {
         let target = outside.join("target.png");
         std::fs::write(&target, b"keep").unwrap();
         std::os::unix::fs::symlink(&target, dir.join("shot.png")).unwrap();
-        let path = save_new(b"new", &settings_in(&dir, "shot"), 1, 1).unwrap();
+        let path = save_new(&Final::fixture(b"new"), &settings_in(&dir, "shot"), 1, 1).unwrap();
         assert_eq!(path, dir.join("shot-2.png"));
         assert_eq!(std::fs::read(&target).unwrap(), b"keep");
         std::fs::remove_dir_all(&dir).unwrap();
@@ -248,7 +265,15 @@ mod tests {
     #[test]
     fn auto_save_rejects_a_pattern_that_leaves_the_folder() {
         let dir = scratch();
-        assert!(save_new(b"new", &settings_in(&dir, "..\\outside"), 1, 1).is_err());
+        assert!(
+            save_new(
+                &Final::fixture(b"new"),
+                &settings_in(&dir, "..\\outside"),
+                1,
+                1
+            )
+            .is_err()
+        );
         assert!(!dir.parent().unwrap().join("outside.png").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }

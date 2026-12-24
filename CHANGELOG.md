@@ -2,6 +2,62 @@
 
 ## 0.2.1 (unreleased)
 
+- Windows and Linux: Capture starts when other programs already use its
+  shortcut and the default one. Earlier versions quit without a message.
+  Capture now says so, offers Settings and can be used from the tray until
+  you choose another shortcut. Saving Settings tries the old one again, and
+  the first window names only a shortcut that works.
+- The first time you start Capture, a window says how to take a capture. On
+  Linux with Wayland, where the shortcut does not work, it names the command
+  to add to your system's keyboard settings.
+- macOS: opening Capture again while it runs shows the editor. Without a
+  capture, nothing happened before.
+- A display that cannot be read no longer stops captures on the others.
+- A full disk no longer damages the file you chose to replace with **Save
+  as…**, and exporting an attachment works again once there is space.
+- macOS: saving to a network drive that cannot confirm a finished write no
+  longer fails.
+- Linux with Wayland: refusing the desktop's question about screenshots no
+  longer brings up the same question for every other display.
+- Captures now stay on a **shelf** until you have used them. Take several in
+  a row, then copy, save, pin, remove or reopen each one with its marks still
+  editable. Open it from the tray or with `--shelf`. It holds 12 captures or
+  256 MB, only in memory. A copied or saved capture leaves after 8 hours or
+  when room is needed. One you have not used is never pushed out: Capture
+  tells you the shelf is full before it freezes the screen.
+- The shelf can have its own shortcut. Set it in Settings; there is none
+  until you do.
+- macOS: turn on **Show the shelf at the notch** for a small tab that counts
+  your captures and opens the shelf. Without a notch it sits under the menu
+  bar. It is off until you turn it on, never takes the focus while you type
+  and hides during a capture.
+- macOS: the shelf can keep a **clipboard history**. It is off until you turn
+  it on in Settings. It holds 50 pieces of text for up to 8 hours, only in
+  memory, and copies them back without pasting. It skips what an app marks
+  private, copies made while an app you list is in front, and text that looks
+  like a password, key, sign-in code or card number. It can miss a secret that
+  looks like ordinary text.
+  Pause it, clear it or turn it off at any time; turning it off deletes
+  everything it held.
+- The editor opens beside the area you captured, with the five most used
+  tools in view and the rest under **More**. **Keep** closes it and leaves
+  the capture on the shelf.
+- A region can be chosen without a pointer: an arrow key places a frame,
+  arrows move it, Shift resizes it and Return captures.
+- Marks can be placed without a pointer: choose a tool, press Return on the
+  picture, move with the arrows, resize with Shift and press Return again.
+- Before a picture leaves, Capture checks that every Redact mark is solid in
+  it. If one is not, nothing is copied or saved and your marks stay.
+- If you cover something after copying or saving, the editor says which copy
+  still shows it. Undoing a cover says so too.
+- **Quit** in the tray and on the Mac menu bar warns when you have captures
+  that are not copied or saved, or that you pinned. On Linux it also warns
+  about the last one you copied but did not save, because the clipboard can
+  lose it when Capture ends. Quit in the Dock menu and
+  the app switcher does not warn yet.
+- A capture that cannot be copied or saved straight away stays on the shelf
+  and a message says why. If only one of the two failed, the message says
+  which, and **Quit** still warns about the capture.
 - macOS: Move to Applications no longer removes the installed copy when
   the move fails. The new copy is completed first and then swapped in. A
   copy that macOS runs from a quarantine location is recognised as

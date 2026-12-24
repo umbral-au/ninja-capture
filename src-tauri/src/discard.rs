@@ -1,9 +1,8 @@
-//! The current capture and its annotations live only in memory, so whatever
-//! ends this process discards them. Updates, moves and the restart after them
-//! go through `guard`. The Screen Recording relaunch cannot: it can run inside
-//! a capture, which `guard` would wait for. `permission` checks for a held
-//! capture itself and warns with `ask`. Quit in the tray menu is the user's
-//! own request to end the app and does not warn.
+//! The shelf and its annotations live only in memory, so whatever ends this
+//! process discards them. Updates, moves and the restart after them go through
+//! `guard`. The Screen Recording relaunch and Quit cannot: either can run
+//! during a capture, which `guard` would wait for. They check for a held
+//! capture themselves and warn with `ask`.
 
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::{
@@ -15,8 +14,8 @@ use crate::state::AppState;
 
 /// For a dialog that sends the user off to quit by hand. Put it before the
 /// step that quits.
-pub const SAVE_FIRST: &str = "\n\nFirst copy or save the capture you have open. It is kept only \
-                              in memory, so quitting or relaunching discards it.";
+pub const SAVE_FIRST: &str = "\n\nFirst copy or save the captures you still need. They are kept \
+                              only in memory, so quitting or relaunching discards them.";
 
 pub fn held(app: &AppHandle) -> Option<u64> {
     app.state::<AppState>().held_capture()
@@ -126,14 +125,13 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::state::Capture;
 
     fn done() -> Result<(), String> {
         Ok(())
     }
 
     fn take_capture(state: &AppState) {
-        *state.capture.lock().unwrap() = Some(Capture::new(vec![1]));
+        state.take_capture();
     }
 
     fn with_capture() -> AppState {

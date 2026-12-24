@@ -1,7 +1,7 @@
 //! User settings, one JSON file in the platform config directory.
 //! Every field has a default so an older file keeps loading.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -172,8 +172,8 @@ pub fn apply_dock_icon(_app: &AppHandle, _mode: DockIcon) {}
 
 /// Apply a settings change in an order that can be undone. The shortcut goes
 /// first because the operating system may refuse it, then the file. When
-/// either step fails the previous shortcut is registered again, so the hotkey
-/// that works is always the one the settings file names.
+/// either step fails the previous shortcut is registered again. An unchanged
+/// one is tried as well: another program may have held it at the start.
 pub fn commit(
     previous: &Settings,
     next: &Settings,
@@ -181,10 +181,12 @@ pub fn commit(
     persist: impl FnOnce(&Settings) -> Result<(), String>,
 ) -> Result<(), String> {
     let shortcut_changed = next.shortcut != previous.shortcut;
-    if shortcut_changed {
-        if let Err(error) = register(&next.shortcut) {
+    if let Err(error) = register(&next.shortcut) {
+        if shortcut_changed {
             return Err(with_rollback(error, register(&previous.shortcut)));
         }
+        // It did not work before either; the other settings can still change.
+        eprintln!("axio-capture: {error}");
     }
     if let Err(error) = persist(next) {
         if shortcut_changed {
@@ -195,7 +197,7 @@ pub fn commit(
     Ok(())
 }
 
-fn with_rollback(error: String, rollback: Result<(), String>) -> String {
+pub fn with_rollback(error: String, rollback: Result<(), String>) -> String {
     match rollback {
         Ok(()) => error,
         Err(again) => format!("{error}; the previous shortcut could not be restored: {again}"),
@@ -213,10 +215,11 @@ pub fn path(app: &AppHandle) -> Result<PathBuf> {
 /// Load the file, or defaults when it is missing. A corrupt file is reported
 /// and replaced by defaults rather than blocking startup.
 pub fn load(app: &AppHandle) -> Settings {
-    let Ok(path) = path(app) else {
-        return Settings::default();
-    };
-    match std::fs::read(&path) {
+    path(app).map_or_else(|_| Settings::default(), |path| read(&path))
+}
+
+fn read(path: &Path) -> Settings {
+    match std::fs::read(path) {
         Ok(bytes) => match serde_json::from_slice::<Settings>(&bytes) {
             Ok(settings) => settings,
             Err(error) => {
@@ -235,7 +238,32 @@ pub fn save(app: &AppHandle, settings: &Settings) -> Result<()> {
             .with_context(|| format!("creating {}", parent.display()))?;
     }
     let json = serde_json::to_vec_pretty(settings)?;
-    std::fs::write(&path, json).with_context(|| format!("writing {}", path.display()))
+    crate::disk::replace(&path, &json).with_context(|| format!("writing {}", path.display()))
+}
+
+/// Whether the app has never run here. Someone who changed nothing in an older
+/// version counts as well, once.
+pub fn is_first_start(app: &AppHandle) -> bool {
+    path(app).is_ok_and(|path| is_new(&path))
+}
+
+fn is_new(path: &Path) -> bool {
+    !path.exists()
+}
+
+/// An empty object reads as all defaults, so later defaults still apply. A
+/// file that is there by now holds what the user chose, and stays.
+pub fn mark_started(app: &AppHandle) {
+    if let Ok(path) = path(app) {
+        mark(&path);
+    }
+}
+
+fn mark(path: &Path) {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = crate::disk::create(path, b"{}");
 }
 
 #[cfg(test)]
@@ -246,6 +274,21 @@ mod tests {
     fn an_empty_file_is_all_defaults() {
         let parsed: Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(parsed, Settings::default());
+    }
+
+    #[test]
+    fn only_the_first_start_welcomes_and_it_keeps_what_was_chosen() {
+        let name = format!("axio-settings-{}", crate::naming::random_suffix());
+        let folder = std::env::temp_dir().join(name);
+        let path = folder.join("new folder/settings.json");
+        assert!(is_new(&path));
+        mark(&path);
+        assert!(!is_new(&path), "the next start would welcome again");
+        assert_eq!(read(&path), Settings::default());
+        std::fs::write(&path, r#"{"shortcut": "Alt+F9"}"#).unwrap();
+        mark(&path);
+        assert_eq!(read(&path).shortcut, "Alt+F9");
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]
@@ -344,21 +387,29 @@ mod tests {
         assert!(error.contains("gone"), "{error}");
     }
 
+    /// It may have been taken at the start and be free by now. `hotkey::bind`
+    /// leaves one that works alone.
     #[test]
-    fn an_unchanged_shortcut_is_left_alone() {
+    fn an_unchanged_shortcut_is_tried_again_and_holds_nothing_up() {
         let (previous, next) = change_to(crate::CAPTURE_SHORTCUT);
-        let mut registered = Vec::new();
-        let result = commit(
-            &previous,
-            &next,
-            |shortcut| {
-                registered.push(shortcut.to_string());
+        for answer in [Ok(()), Err("taken".to_string())] {
+            let mut tried = Vec::new();
+            let mut register = |shortcut: &str| {
+                tried.push(shortcut.to_string());
+                answer.clone()
+            };
+            let mut saved = false;
+            let persist = |_: &Settings| {
+                saved = true;
                 Ok(())
-            },
-            |_| Err("disk full".to_string()),
-        );
-        assert!(result.is_err());
-        assert!(registered.is_empty());
-        assert!(commit(&previous, &next, |_| Ok(()), |_| Ok(())).is_ok());
+            };
+            commit(&previous, &next, &mut register, persist).unwrap();
+            assert!(saved);
+            let full = |_: &Settings| Err("disk full".to_string());
+            let error = commit(&previous, &next, &mut register, full).unwrap_err();
+            assert_eq!(error, "disk full");
+            // Once for each save, and nothing to put back.
+            assert_eq!(tried, [crate::CAPTURE_SHORTCUT; 2]);
+        }
     }
 }

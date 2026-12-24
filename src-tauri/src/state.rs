@@ -1,11 +1,16 @@
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard};
 
 use image::RgbaImage;
 
+use crate::clips::History;
 use crate::ending::Endings;
+use crate::export;
+use crate::hotkey::Bindings;
 use crate::selection::Selection;
 use crate::settings::Settings;
+use crate::shelf::Shelf;
+use crate::toolkit::Toolkit;
 
 /// One monitor, frozen at the moment the hotkey fired.
 pub struct Screen {
@@ -29,33 +34,6 @@ pub struct ScreenGeometry {
     pub scale_factor: f32,
 }
 
-/// The crop the user confirmed, waiting for (or sitting in) the editor.
-pub struct Capture {
-    pub id: u64,
-    pub png: Vec<u8>,
-    /// Opaque editor history. Never written to settings or exported with the PNG.
-    pub draft: Option<String>,
-}
-
-impl Capture {
-    pub fn new(png: Vec<u8>) -> Self {
-        static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-        Self {
-            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
-            png,
-            draft: None,
-        }
-    }
-
-    pub fn save_draft(&mut self, id: u64, draft: Option<String>) -> Result<(), String> {
-        if self.id != id {
-            return Err("The capture changed".into());
-        }
-        self.draft = draft;
-        Ok(())
-    }
-}
-
 #[derive(Debug, PartialEq, Eq)]
 pub enum FocusTarget {
     Editor,
@@ -66,13 +44,18 @@ pub enum FocusTarget {
 #[derive(Default)]
 pub struct AppState {
     pub screens: Mutex<Vec<Screen>>,
-    pub capture: Mutex<Option<Capture>>,
+    shelf: Mutex<Shelf>,
+    clips: Mutex<History>,
+    /// The display whose overlay takes the keyboard.
+    pub keyboard: Mutex<Option<usize>>,
     pub selection: Selection,
     pub endings: Endings,
     /// Whether the editor was visible when the capture began, so a cancel
     /// can put it back.
     pub editor_was_visible: AtomicBool,
     pub settings: Mutex<Settings>,
+    pub toolkit: Mutex<Toolkit>,
+    pub bindings: Mutex<Bindings>,
 }
 
 impl AppState {
@@ -86,31 +69,37 @@ impl AppState {
         }
     }
 
-    /// The current capture, whose pixels and annotations exist only in memory.
+    pub fn shelf(&self) -> MutexGuard<'_, Shelf> {
+        self.shelf.lock().expect("shelf lock")
+    }
+
+    pub fn clips(&self) -> MutexGuard<'_, History> {
+        self.clips.lock().expect("clips lock")
+    }
+
+    /// Whether ending the process loses a capture. `Shelf::at_risk` says when.
+    /// The value changes when there is more to lose.
     pub fn held_capture(&self) -> Option<u64> {
-        let capture = self.capture.lock().expect("capture lock");
-        capture.as_ref().map(|capture| capture.id)
+        self.shelf().at_risk(export::serving())
+    }
+
+    #[cfg(test)]
+    pub fn take_capture(&self) {
+        self.shelf().add(vec![1], 0);
     }
 
     pub fn settings(&self) -> Settings {
         self.settings.lock().expect("settings lock").clone()
+    }
+
+    pub fn toolkit(&self) -> Toolkit {
+        self.toolkit.lock().expect("toolkit lock").clone()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn draft_belongs_to_one_capture_even_when_the_pixels_are_identical() {
-        let mut first = Capture::new(vec![1]);
-        first.save_draft(first.id, Some("redacted".into())).unwrap();
-        assert_eq!(first.draft.as_deref(), Some("redacted"));
-        let mut next = Capture::new(vec![1]);
-        assert_ne!(first.id, next.id);
-        assert!(next.save_draft(first.id, first.draft).is_err());
-        assert!(next.draft.is_none());
-    }
 
     #[test]
     fn dismissal_returns_to_the_editor_or_yields_only_if_capture_is_active() {

@@ -1,7 +1,7 @@
 // Region selection over one frozen monitor. Each monitor gets its own
 // overlay window and page; they share nothing except the Rust state.
 
-import { fetchBitmap, overlayCancel, overlayConfirm, overlayShow } from "../shared/ipc";
+import { fetchBitmap, overlayCancel, overlayConfirm, overlayNext, overlayShow } from "../shared/ipc";
 
 const monitor = Number(new URLSearchParams(location.search).get("monitor") ?? "0");
 const canvas = document.getElementById("screen") as HTMLCanvasElement;
@@ -17,7 +17,13 @@ let bitmap: ImageBitmap | null = null;
 let dpr = window.devicePixelRatio || 1;
 let anchor: Point | null = null;
 let cursor: Point | null = null;
+/** The frame was placed with the keyboard, so only a drag may replace it. */
+let placed = false;
 let done = false;
+
+const STEP = 10;
+const LEAST = 10;
+const POINTER_HINT = "Drag to select a region, or press the arrow keys · Esc to cancel";
 
 function selection(): { x: number; y: number; width: number; height: number } | null {
   if (!anchor || !cursor) return null;
@@ -86,6 +92,43 @@ function point(event: PointerEvent): Point {
   return { x: event.clientX, y: event.clientY };
 }
 
+const clamp = (value: number, least: number, most: number) => Math.min(Math.max(value, least), most);
+
+function forget(): void {
+  anchor = null;
+  placed = false;
+  hint.textContent = POINTER_HINT;
+}
+
+/** The first key places a frame in the middle; the next ones change it. */
+function place(key: string, resizing: boolean, step: number): void {
+  const before = placed ? selection() : null;
+  let { x, y, width, height } = before ?? {
+    x: Math.round(innerWidth / 3),
+    y: Math.round(innerHeight / 3),
+    width: innerWidth - 2 * Math.round(innerWidth / 3),
+    height: innerHeight - 2 * Math.round(innerHeight / 3),
+  };
+  if (before) {
+    const across = key === "ArrowLeft" ? -step : key === "ArrowRight" ? step : 0;
+    const down = key === "ArrowUp" ? -step : key === "ArrowDown" ? step : 0;
+    if (resizing) {
+      width = clamp(width + across, LEAST, innerWidth - x);
+      height = clamp(height + down, LEAST, innerHeight - y);
+    } else {
+      x = clamp(x + across, 0, innerWidth - width);
+      y = clamp(y + down, 0, innerHeight - height);
+    }
+  }
+  anchor = { x, y };
+  cursor = { x: x + width, y: y + height };
+  placed = true;
+  hint.classList.remove("hidden");
+  hint.textContent = `${Math.round(width * dpr)} × ${Math.round(height * dpr)} at ${x}, ${y} · `
+    + "Arrows move, Shift resizes, Alt goes slowly, Tab changes display · Return captures";
+  draw();
+}
+
 async function cancel(): Promise<void> {
   if (done) return;
   done = true;
@@ -94,7 +137,7 @@ async function cancel(): Promise<void> {
 
 async function confirm(): Promise<void> {
   const sel = selection();
-  anchor = null;
+  forget();
   if (!sel || sel.width < 3 || sel.height < 3) {
     draw();
     return;
@@ -120,6 +163,7 @@ async function confirm(): Promise<void> {
 canvas.addEventListener("pointerdown", (event) => {
   if (event.button !== 0) return;
   canvas.setPointerCapture(event.pointerId);
+  forget();
   anchor = point(event);
   cursor = anchor;
   hint.classList.add("hidden");
@@ -127,6 +171,7 @@ canvas.addEventListener("pointerdown", (event) => {
 });
 
 canvas.addEventListener("pointermove", (event) => {
+  if (placed) return;
   cursor = point(event);
   draw();
 });
@@ -146,13 +191,22 @@ window.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     event.preventDefault();
     void cancel();
+  } else if (event.key === "Tab") {
+    event.preventDefault();
+    void overlayNext();
+  } else if (event.key.startsWith("Arrow") || event.key === "Enter") {
+    event.preventDefault();
+    // Not while a pointer is drawing one.
+    if (anchor && !placed) return;
+    if (event.key !== "Enter" || !placed) place(event.key, event.shiftKey, event.altKey ? 1 : STEP);
+    else if (!event.repeat) void confirm();
   }
 });
 
 window.addEventListener("resize", resize);
 window.addEventListener("blur", () => {
   // Losing focus mid-drag would leave a stuck selection; reset instead.
-  anchor = null;
+  forget();
   draw();
 });
 

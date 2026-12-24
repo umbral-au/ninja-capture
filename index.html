@@ -8,16 +8,11 @@
   </head>
   <body>
     <header id="toolbar">
-      <div class="group" id="tools">
-        <button data-tool="arrow" title="Arrow (A)">➚</button>
-        <button data-tool="line" title="Line (L)">╱</button>
-        <button data-tool="rect" title="Rectangle (R)">▭</button>
-        <button data-tool="ellipse" title="Ellipse (E)">◯</button>
-        <button data-tool="pen" title="Pen (P)">✎</button>
-        <button data-tool="highlight" title="Highlighter (H)">▮</button>
-        <button data-tool="text" title="Text (T)">T</button>
-        <button data-tool="step" title="Numbered step (N)">①</button>
-        <button data-tool="blur" title="Blur (pixelation) · B" aria-label="Blur (pixelation)" aria-keyshortcuts="B">▩</button>
+      <div class="group compact" id="tools" role="group" aria-label="Marks">
+        <button data-tool="arrow" title="Arrow (A)" aria-label="Arrow" aria-keyshortcuts="A">➚</button>
+        <button data-tool="rect" title="Rectangle (R)" aria-label="Rectangle" aria-keyshortcuts="R">▭</button>
+        <button data-tool="text" title="Text (T)" aria-label="Text" aria-keyshortcuts="T">T</button>
+        <button data-tool="step" title="Numbered step (N)" aria-label="Numbered step" aria-keyshortcuts="N">①</button>
         <button data-tool="redact" title="Cover pixels with a solid mask (D)" aria-keyshortcuts="D">
           <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true" fill="currentColor">
             <path d="M4 2h12v2H4zm0 14h9v2H4z"/>
@@ -25,17 +20,23 @@
           </svg>
           Redact
         </button>
+        <button data-tool="line" data-extra title="Line (L)" aria-label="Line" aria-keyshortcuts="L">╱</button>
+        <button data-tool="ellipse" data-extra title="Ellipse (E)" aria-label="Ellipse" aria-keyshortcuts="E">◯</button>
+        <button data-tool="pen" data-extra title="Pen (P)" aria-label="Pen" aria-keyshortcuts="P">✎</button>
+        <button data-tool="highlight" data-extra title="Highlighter (H)" aria-label="Highlighter" aria-keyshortcuts="H">▮</button>
+        <button data-tool="blur" data-extra title="Blur (pixelation) · B" aria-label="Blur (pixelation)" aria-keyshortcuts="B">▩</button>
+        <button id="more" title="Line, ellipse, pen, highlighter and blur" aria-expanded="false" aria-controls="tools">More</button>
       </div>
       <div class="group" id="colors">
-        <button class="swatch" data-color="#ff3b30" style="--c:#ff3b30" title="Red"></button>
-        <button class="swatch" data-color="#ff9500" style="--c:#ff9500" title="Orange"></button>
-        <button class="swatch" data-color="#ffcc00" style="--c:#ffcc00" title="Yellow"></button>
-        <button class="swatch" data-color="#34c759" style="--c:#34c759" title="Green"></button>
-        <button class="swatch" data-color="#0a84ff" style="--c:#0a84ff" title="Blue"></button>
-        <button class="swatch" data-color="#bf5af2" style="--c:#bf5af2" title="Purple"></button>
-        <button class="swatch" data-color="#ffffff" style="--c:#ffffff" title="White"></button>
-        <button class="swatch" data-color="#111111" style="--c:#111111" title="Black"></button>
-        <input type="color" id="custom-color" value="#ff3b30" title="Custom colour" />
+        <button class="swatch" data-color="#ff3b30" style="--c:#ff3b30" title="Red" aria-label="Red"></button>
+        <button class="swatch" data-color="#ff9500" style="--c:#ff9500" title="Orange" aria-label="Orange"></button>
+        <button class="swatch" data-color="#ffcc00" style="--c:#ffcc00" title="Yellow" aria-label="Yellow"></button>
+        <button class="swatch" data-color="#34c759" style="--c:#34c759" title="Green" aria-label="Green"></button>
+        <button class="swatch" data-color="#0a84ff" style="--c:#0a84ff" title="Blue" aria-label="Blue"></button>
+        <button class="swatch" data-color="#bf5af2" style="--c:#bf5af2" title="Purple" aria-label="Purple"></button>
+        <button class="swatch" data-color="#ffffff" style="--c:#ffffff" title="White" aria-label="White"></button>
+        <button class="swatch" data-color="#111111" style="--c:#111111" title="Black" aria-label="Black"></button>
+        <input type="color" id="custom-color" value="#ff3b30" title="Custom colour" aria-label="Custom colour" />
       </div>
       <div class="group">
         <label class="width" title="Stroke width">
@@ -44,17 +45,18 @@
         </label>
       </div>
       <div class="group">
-        <button id="undo" title="Undo (Ctrl/Cmd+Z)">↶</button>
-        <button id="redo" title="Redo (Ctrl/Cmd+Shift+Z)">↷</button>
+        <button id="undo" title="Undo (Ctrl/Cmd+Z)" aria-label="Undo">↶</button>
+        <button id="redo" title="Redo (Ctrl/Cmd+Shift+Z)" aria-label="Redo">↷</button>
         <button id="clear" title="Remove all annotations">Clear</button>
       </div>
       <div class="group actions">
         <button id="copy" class="primary" title="Copy to clipboard (Ctrl/Cmd+C)">Copy</button>
         <button id="save" title="Save to captures folder (Ctrl/Cmd+S)">Save</button>
+        <button id="keep" title="Close and keep it on the shelf, with its marks still editable">Keep</button>
         <button id="handoff" title="Export the annotated image for an Axio session">Export attachment</button>
         <button id="save-as" title="Save as… (Ctrl/Cmd+Shift+S)">Save as…</button>
         <button id="new-capture" title="New capture">New</button>
-        <button id="open-settings" title="Settings">⚙</button>
+        <button id="open-settings" title="Settings" aria-label="Settings">⚙</button>
       </div>
     </header>
     <aside id="settings" hidden>
@@ -123,6 +125,37 @@
             <option value="always">Always</option>
           </select>
         </label>
+        <fieldset id="toolkit" disabled>
+          <legend>Shelf</legend>
+          <label class="row">
+            <span>Shelf shortcut</span>
+            <input type="text" name="shelf_shortcut" spellcheck="false" placeholder="None" />
+          </label>
+          <div data-mac>
+            <label class="row check">
+              <input type="checkbox" name="island" />
+              <span>Show the shelf at the notch</span>
+            </label>
+            <p class="help">
+              Without a notch it is a small tab under the menu bar. Leave it off if macOS already
+              uses your notch. The menu bar icon and the shortcut open the same shelf.
+            </p>
+            <label class="row check">
+              <input type="checkbox" name="clipboard" />
+              <span>Keep a clipboard history on the shelf</span>
+            </label>
+            <p class="help" id="clipboard-help">
+              Keeps text you copy in any app, up to 50 items for 8 hours, only in memory. Skips
+              what an app marks private, the apps below, and text that looks like a password, key,
+              sign-in code or card number. It can miss a secret that looks like ordinary text, so
+              pause it before you copy one. macOS may ask before it allows this.
+            </p>
+            <label class="row">
+              <span>Never keep copies from (one app per line, by name or bundle identifier)</span>
+              <textarea name="clipboard_skip" rows="4" spellcheck="false"></textarea>
+            </label>
+          </div>
+        </fieldset>
         <p class="help">The last tool, colour and width you used are remembered automatically.</p>
         <p class="help" id="settings-path"></p>
         <p class="error" id="settings-error" hidden></p>
@@ -135,10 +168,12 @@
     <main id="stage">
       <div id="empty">
         <p>No capture yet.</p>
-        <p class="hint">Press <kbd id="shortcut">…</kbd> or use the tray icon to capture a region.</p>
+        <p class="hint" id="shortcut-hint"><span id="with-shortcut">Press <kbd id="shortcut">…</kbd> or use</span><span id="without-shortcut" hidden>Use</span> the <span id="tray-name">tray icon</span> to capture a region.</p>
+        <p class="hint" id="wayland-hint" hidden>Use the tray icon or choose New to capture a region. Wayland does not pass the capture shortcut on to apps. To have one, add a shortcut in your system's keyboard settings that runs <kbd id="wayland-command"></kbd></p>
+        <p class="hint">Axio Capture keeps running when you close this window.</p>
       </div>
       <div id="canvas-wrap" hidden>
-        <canvas id="canvas"></canvas>
+        <canvas id="canvas" tabindex="0" role="img" aria-label="The capture. Return places the chosen mark."></canvas>
         <textarea id="text-input" hidden rows="1" spellcheck="false"></textarea>
       </div>
     </main>

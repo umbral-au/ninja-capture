@@ -11,13 +11,18 @@ import {
   exportPng,
   fetchBitmap,
   getSettings,
+  getToolkit,
+  keepCapture,
   namingTokens,
   onEditorClose,
   pickSaveDir,
   previewFileName,
   setSettings,
+  setToolkit,
   startCapture,
+  updateDraft,
   type ExportAction,
+  type Exports,
   type Settings,
 } from "../shared/ipc";
 
@@ -94,7 +99,15 @@ let loadVersion = 0;
 let shapes: Shape[] = [];
 let history: Shape[][] = [];
 let future: Shape[][] = [];
+/** The mark being drawn, by a pointer or with the arrow keys (`KEYBOARD`). */
 let draft: { pointerId: number; shape: BoxShape | PathShape } | null = null;
+const KEYBOARD = -1;
+/** Copies of this capture that already left. */
+let left: Exports = { clipboard: false, files: [] };
+/** Changes reach Rust one after the other, so an old one never wins. */
+let syncing: Promise<unknown> = Promise.resolve();
+/** The marks whose finished picture Rust already has. */
+let pressed: string | null = null;
 let tool: Tool = "arrow";
 let color = "#ff3b30";
 let strokeWidth = 4;
@@ -361,11 +374,42 @@ function restoreDraft(serialized: string): void {
   future = frames.slice(saved.current + 1);
 }
 
-async function closeDraft(): Promise<void> {
+function syncDraft(): void {
+  const id = captureId;
+  if (id === null) return;
+  const marks = serializeDraft();
+  syncing = syncing.then(() => updateDraft(id, marks)).catch(() => {
+    // Copy, Save and closing send the marks again and report a failure.
+  });
+}
+
+/**
+ * Give the shelf the finished picture that goes with the marks. Without it the
+ * marks are still there, and the shelf asks to open the capture again.
+ */
+async function putAway(): Promise<void> {
   cancelDraft();
   finishText();
+  const id = captureId;
+  const marks = serializeDraft();
+  if (id === null || marks === null || marks === pressed) return;
   try {
-    await closeEditor(captureId, serializeDraft());
+    const [picture] = await Promise.all([toPng(), syncing]);
+    await keepCapture(picture, id, marks);
+    if (id === captureId) pressed = marks;
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+async function closeDraft(keep = false): Promise<void> {
+  const id = captureId;
+  await putAway();
+  // Another capture took its place meanwhile. This one is on the shelf, and
+  // nobody asked to close that one.
+  if (id !== captureId) return;
+  try {
+    await closeEditor(id, serializeDraft(), keep);
   } catch (error) {
     setStatus(`Could not close. Your edits are still here. ${String(error)}`);
   }
@@ -382,10 +426,10 @@ function undo(): void {
   const previous = history.pop();
   if (!previous) return;
   future.push(shapes);
+  const uncovered = masksIn(shapes) > masksIn(previous);
   shapes = previous;
-  render();
-  updateActions();
-  setStatus("Undone");
+  changed();
+  setStatus(uncovered ? "Undone. The cover is gone, so what was under it shows again." : "Undone");
 }
 
 function redo(): void {
@@ -394,9 +438,21 @@ function redo(): void {
   if (!next) return;
   history.push(shapes);
   shapes = next;
+  changed();
+  setStatus("Redone");
+}
+
+function masksIn(marks: Shape[]): number {
+  return marks.filter((shape) => shape.kind === "redact").length;
+}
+
+function changed(): void {
+  // The shelf drops the picture with every change, also when the marks end up
+  // as they were.
+  pressed = null;
   render();
   updateActions();
-  setStatus("Redone");
+  syncDraft();
 }
 
 function updateActions(): void {
@@ -404,15 +460,27 @@ function updateActions(): void {
   $<HTMLButtonElement>("undo").disabled = locked || history.length === 0;
   $<HTMLButtonElement>("redo").disabled = locked || future.length === 0;
   $<HTMLButtonElement>("clear").disabled = locked || shapes.length === 0;
-  for (const id of outputs) $<HTMLButtonElement>(id).disabled = locked;
+  for (const id of [...outputs, "keep"]) $<HTMLButtonElement>(id).disabled = locked;
 }
 
 function commit(shape: Shape): void {
   snapshot();
   shapes = [...shapes, shape];
-  render();
-  updateActions();
-  setStatus(shape.kind === "redact" ? "Redaction applied. Check the image before exporting." : "Ready");
+  changed();
+  setStatus(shape.kind === "redact" ? redactionStatus() : "Ready");
+}
+
+/** What a new cover cannot reach: the copies that left without it. */
+function redactionStatus(): string {
+  const without = [];
+  if (left.clipboard) {
+    without.push("The picture you copied does not have it. Copy again to replace it.");
+  }
+  if (left.files.length > 0) {
+    without.push(`Saved without it, so delete what you do not want: ${left.files.join(", ")}`);
+  }
+  if (without.length === 0) return "Redaction applied. Check the image before exporting.";
+  return `Redaction applied here only. ${without.join(" ")}`;
 }
 
 // ---------- tools ----------
@@ -430,12 +498,23 @@ function rememberPrefs(): void {
   }, 400);
 }
 
+const tools = $<HTMLDivElement>("tools");
+const toolButtons = tools.querySelectorAll<HTMLButtonElement>("[data-tool]");
+
+function showAllTools(all: boolean): void {
+  tools.classList.toggle("compact", !all);
+  $("more").setAttribute("aria-expanded", String(all));
+}
+
 function setTool(next: Tool): void {
   finishText();
   tool = next;
-  document.querySelectorAll<HTMLButtonElement>("#tools button").forEach((button) => {
-    button.classList.toggle("active", button.dataset.tool === next);
-    button.setAttribute("aria-pressed", String(button.dataset.tool === next));
+  toolButtons.forEach((button) => {
+    const active = button.dataset.tool === next;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
+    // The tool in use is never hidden.
+    if (active && "extra" in button.dataset) showAllTools(true);
   });
   $("colors").querySelectorAll<HTMLButtonElement | HTMLInputElement>("button, input").forEach((control) => {
     control.disabled = next === "redact";
@@ -529,6 +608,10 @@ canvas.addEventListener("pointerup", (event) => {
     return;
   }
   extendMark(finished, event);
+  finishBox(finished);
+});
+
+function finishBox(finished: BoxShape): void {
   const { w, h } = normalize(finished);
   const isLine = finished.kind === "line" || finished.kind === "arrow";
   const validBox = finished.kind === "redact" ? w > 0 && h > 0 : Math.min(w, h) >= 3;
@@ -539,7 +622,59 @@ canvas.addEventListener("pointerup", (event) => {
     setStatus("Mark too small. Drag to draw.");
     render();
   }
-});
+}
+
+/** Put the chosen mark in the middle of the picture, for the arrow keys. */
+function placeMark(): void {
+  if (!bitmap || busy || draft) return;
+  finishText();
+  const center = { x: canvas.width / 2, y: canvas.height / 2 };
+  if (tool === "text") {
+    beginText(center);
+  } else if (tool === "step") {
+    commit({ kind: "step", ...center, n: nextStep(), color, width: strokeWidth });
+  } else if (tool === "pen" || tool === "highlight") {
+    setStatus("Draw this one with a pointer, or pick another tool.");
+  } else {
+    const [w, h] = [canvas.width / 5, canvas.height / 8];
+    draft = {
+      pointerId: KEYBOARD,
+      shape: {
+        kind: tool, x1: center.x - w, y1: center.y - h, x2: center.x + w, y2: center.y + h,
+        color, width: strokeWidth,
+      },
+    };
+    updateActions();
+    setStatus("Arrows move the mark, with Shift they resize it. Return applies it, Esc cancels it.");
+    render();
+  }
+}
+
+const ARROWS: Record<string, [number, number]> = {
+  ArrowLeft: [-1, 0],
+  ArrowRight: [1, 0],
+  ArrowUp: [0, -1],
+  ArrowDown: [0, 1],
+};
+
+/** Move or resize the mark, by one pixel with Alt, and keep it on the picture. */
+function nudge(shape: BoxShape, [across, down]: [number, number], event: KeyboardEvent): void {
+  const step = event.altKey ? 1 : 8 * unit;
+  const clamp = (value: number, low: number, high: number) => Math.min(Math.max(value, low), high);
+  if (event.shiftKey) {
+    shape.x2 = clamp(shape.x2 + across * step, 0, canvas.width);
+    shape.y2 = clamp(shape.y2 + down * step, 0, canvas.height);
+  } else {
+    const { x, y, w, h } = normalize(shape);
+    const dx = clamp(x + across * step, 0, canvas.width - w) - x;
+    const dy = clamp(y + down * step, 0, canvas.height - h) - y;
+    shape.x1 += dx;
+    shape.x2 += dx;
+    shape.y1 += dy;
+    shape.y2 += dy;
+  }
+  render();
+}
 
 function cancelDraft(): void {
   if (!draft) return;
@@ -631,6 +766,7 @@ function setStatus(text: string, path?: string | null): void {
   }
 }
 
+/** The canvas as it is now; later changes do not reach the picture. */
 async function toPng(): Promise<Blob> {
   finishText();
   render();
@@ -640,14 +776,21 @@ async function toPng(): Promise<Blob> {
 }
 
 async function doExport(action: ExportAction): Promise<void> {
-  if (!bitmap || busy || draft) return;
   const sourceId = captureId;
+  if (!bitmap || busy || draft || sourceId === null) return;
   busy = true;
   updateActions();
   setStatus(action === "copy" ? "Copying…" : "Saving…");
   try {
-    const result = await exportPng(await toPng(), action);
+    // Unfinished words become a mark first, so both hold the same marks.
+    finishText();
+    const marks = serializeDraft();
+    const [picture] = await Promise.all([toPng(), syncing]);
+    const result = await exportPng(picture, action, sourceId, marks);
     if (sourceId !== captureId) return;
+    pressed = marks;
+    if (result.action === "copy") left.clipboard = true;
+    else if (result.picture) left.files.push(result.picture);
     if (result.close) {
       await closeDraft();
       return;
@@ -689,6 +832,8 @@ async function load(): Promise<void> {
     return;
   }
   if (version !== loadVersion || !saved || saved.id === captureId) return;
+  // Takes its copy of the picture and the marks before they are replaced.
+  void putAway();
   bitmap?.close();
   bitmap = null;
   captureId = null;
@@ -702,6 +847,8 @@ async function load(): Promise<void> {
     }
     bitmap = next;
     captureId = saved.id;
+    left = { ...saved.exports, files: [...saved.exports.files] };
+    pressed = null;
     resetForBitmap(saved.draft);
     setStatus(saved.draft ? "Draft restored" : "Captured");
   } catch {
@@ -738,8 +885,16 @@ function resetForBitmap(saved: string | null = null): void {
 
 // ---------- wiring ----------
 
-document.querySelectorAll<HTMLButtonElement>("#tools button").forEach((button) => {
+toolButtons.forEach((button) => {
   button.addEventListener("click", () => setTool(button.dataset.tool as Tool));
+});
+$("more").addEventListener("click", () => {
+  const all = tools.classList.contains("compact");
+  if (!all && tools.querySelector(".active[data-extra]")) {
+    setStatus("Pick another tool first. The one in use stays on show.");
+    return;
+  }
+  showAllTools(all);
 });
 document.querySelectorAll<HTMLButtonElement>(".swatch").forEach((button) => {
   button.addEventListener("click", () => setColor(button.dataset.color ?? color));
@@ -757,14 +912,31 @@ $("clear").addEventListener("click", () => {
   if (shapes.length === 0) return;
   snapshot();
   shapes = [];
-  render();
-  updateActions();
+  changed();
   setStatus("Annotations cleared");
 });
 for (const action of outputs) {
   $(action).addEventListener("click", () => void doExport(action));
 }
+async function closeUnlessBusy(keep: boolean): Promise<void> {
+  if (busy) return;
+  busy = true;
+  updateActions();
+  try {
+    await closeDraft(keep);
+  } finally {
+    busy = false;
+    updateActions();
+  }
+}
+$("keep").addEventListener("click", () => void closeUnlessBusy(true));
 $("new-capture").addEventListener("click", () => void startCapture());
+
+/** Return belongs to the button or field that has the focus. */
+function onControl(event: KeyboardEvent): boolean {
+  return event.target instanceof Element
+    && event.target.closest("button, input, select, textarea, a, summary") !== null;
+}
 
 window.addEventListener("keydown", (event) => {
   if (event.target === textInput) return;
@@ -788,6 +960,19 @@ window.addEventListener("keydown", (event) => {
     void startCapture();
   } else if (event.key === "Escape") {
     cancelDraft();
+  } else if (draft?.pointerId === KEYBOARD && "x1" in draft.shape && ARROWS[event.key]) {
+    event.preventDefault();
+    nudge(draft.shape, ARROWS[event.key]!, event);
+  } else if (event.key === "Enter" && !mod && !onControl(event)) {
+    event.preventDefault();
+    if (event.repeat) return;
+    if (draft?.pointerId === KEYBOARD && "x1" in draft.shape) {
+      const finished = draft.shape;
+      draft = null;
+      finishBox(finished);
+    } else {
+      placeMark();
+    }
   } else if (!mod && !event.altKey) {
     const next = TOOL_KEYS[key];
     if (next) {
@@ -845,7 +1030,10 @@ function openSettings(): void {
   field<HTMLInputElement>("notify").checked = current.notify;
   field<HTMLSelectElement>("dock_icon").value = current.dock_icon;
   field<HTMLInputElement>("check_updates").checked = current.check_updates;
-  $("dock-row").hidden = !navigator.platform.toLowerCase().includes("mac");
+  const mac = navigator.platform.toLowerCase().includes("mac");
+  $("dock-row").hidden = !mac;
+  for (const element of toolkitFields.querySelectorAll<HTMLElement>("[data-mac]")) element.hidden = !mac;
+  void openToolkit();
   void updatePatternPreview();
   settingsError.hidden = true;
   panel.hidden = false;
@@ -854,6 +1042,47 @@ function openSettings(): void {
 
 function closeSettings(): void {
   panel.hidden = true;
+}
+
+/** Settings for the shelf. Disabled until they are read, so blanks never replace them. */
+const toolkitFields = $<HTMLFieldSetElement>("toolkit");
+const skipField = field<HTMLTextAreaElement>("clipboard_skip");
+const skipLines = () => skipField.value.split("\n").map((app) => app.trim()).filter(Boolean);
+let skipAsOpened: string[] = [];
+
+async function openToolkit(): Promise<void> {
+  toolkitFields.disabled = true;
+  try {
+    const current = await getToolkit();
+    field<HTMLInputElement>("shelf_shortcut").value = current.shelf_shortcut ?? "";
+    field<HTMLInputElement>("island").checked = current.island;
+    field<HTMLInputElement>("clipboard").checked = current.clipboard;
+    skipField.value = current.clipboard_skip.join("\n");
+    skipAsOpened = current.clipboard_skip;
+    toolkitFields.disabled = false;
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+/** Whether there was something to save. */
+async function saveToolkit(): Promise<boolean> {
+  if (toolkitFields.disabled) return false;
+  const shortcut = field<HTMLInputElement>("shelf_shortcut").value.trim();
+  const skip = skipLines();
+  // Read again: the shelf may have paused the history or listed another app
+  // since the panel opened.
+  const current = await getToolkit();
+  const listed = current.clipboard_skip.filter((app) => !skipAsOpened.includes(app));
+  await setToolkit({
+    ...current,
+    shelf_shortcut: shortcut === "" ? null : shortcut,
+    island: field<HTMLInputElement>("island").checked,
+    clipboard: field<HTMLInputElement>("clipboard").checked,
+    clipboard_skip: [...skip, ...listed],
+  });
+  skipAsOpened = skip;
+  return true;
 }
 
 function readForm(): Settings {
@@ -923,15 +1152,29 @@ async function fillTokenList(): Promise<void> {
 form.addEventListener("submit", (event) => {
   event.preventDefault();
   void (async () => {
+    const problems: string[] = [];
     try {
       settings = await setSettings(readForm());
-      closeSettings();
-      applyShortcutHint(settings.shortcut);
-      setStatus("Settings saved");
+      applyShortcutHint((await appInfo()).shortcut);
     } catch (error) {
-      settingsError.textContent = String(error);
-      settingsError.hidden = false;
+      problems.push(String(error));
     }
+    // Also when the others were refused: turning clipboard history off must
+    // not wait for a shortcut or a folder that does not work.
+    try {
+      if (await saveToolkit() && problems.length > 0) {
+        problems.push("The shelf and clipboard settings are saved.");
+      }
+    } catch (error) {
+      problems.push(String(error));
+    }
+    if (problems.length > 0) {
+      settingsError.textContent = problems.join(". ");
+      settingsError.hidden = false;
+      return;
+    }
+    closeSettings();
+    setStatus("Settings saved");
   })();
 });
 $("settings-cancel").addEventListener("click", closeSettings);
@@ -950,11 +1193,14 @@ form.addEventListener("keydown", (event) => {
   if (event.key === "Escape") closeSettings();
 });
 
-function applyShortcutHint(shortcut: string): void {
+function applyShortcutHint(shortcut: string | null): void {
   const mac = navigator.platform.toLowerCase().includes("mac");
-  $("shortcut").textContent = mac
-    ? shortcut.replace("CmdOrCtrl", "⌘").replace("Shift", "⇧").replace(/\+/g, "")
-    : shortcut.replace("CmdOrCtrl", "Ctrl");
+  $("with-shortcut").hidden = shortcut === null;
+  $("without-shortcut").hidden = shortcut !== null;
+  $("shortcut").textContent = (mac
+    ? shortcut?.replace("CmdOrCtrl", "⌘").replace("Shift", "⇧").replace(/\+/g, "")
+    : shortcut?.replace("CmdOrCtrl", "Ctrl")) ?? "";
+  if (mac) $("tray-name").textContent = "menu bar icon";
 }
 
 async function main(): Promise<void> {
@@ -972,6 +1218,9 @@ async function main(): Promise<void> {
     widthInput.value = String(strokeWidth);
     const info = await appInfo();
     applyShortcutHint(info.shortcut);
+    $("shortcut-hint").hidden = info.wayland_command !== null;
+    $("wayland-hint").hidden = info.wayland_command === null;
+    $("wayland-command").textContent = info.wayland_command;
     $("settings-path").textContent = `Stored at ${info.settings_path}`;
     field<HTMLInputElement>("save_dir").placeholder = info.default_save_dir;
     await fillTokenList();
@@ -981,17 +1230,7 @@ async function main(): Promise<void> {
   setTool(initialTool);
   setColor(initialColor);
   try {
-    await onEditorClose(async () => {
-      if (busy) return;
-      busy = true;
-      updateActions();
-      try {
-        await closeDraft();
-      } finally {
-        busy = false;
-        updateActions();
-      }
-    });
+    await onEditorClose(() => closeUnlessBusy(false));
     await listen("capture-new", load);
     await listen("open-settings", () => openSettings());
   } catch {

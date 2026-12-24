@@ -2,18 +2,32 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager};
 
-use crate::{export, overlay};
+use crate::{ending, export, overlay, shelf_window, start};
+
+/// The Mac menu bar with a Quit that asks first. The predefined one ends the
+/// process at once. Its event reaches the handler below, like the tray's.
+#[cfg(target_os = "macos")]
+pub fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let menu = Menu::default(app)?;
+    if let Some(tauri::menu::MenuItemKind::Submenu(own)) = menu.items()?.first() {
+        let quit = own.items()?.len().saturating_sub(1);
+        own.remove_at(quit)?;
+        own.append(&MenuItem::with_id(
+            app,
+            "quit",
+            "Quit Axio Capture",
+            true,
+            Some("CmdOrCtrl+Q"),
+        )?)?;
+    }
+    Ok(menu)
+}
 
 pub fn install(app: &AppHandle) -> tauri::Result<()> {
-    let shortcut = app.state::<crate::state::AppState>().settings().shortcut;
-    let capture = MenuItem::with_id(
-        app,
-        "capture",
-        "Capture region",
-        true,
-        Some(shortcut.as_str()),
-    )?;
+    let shortcut = start::working_shortcut(app);
+    let capture = MenuItem::with_id(app, "capture", "Capture region", true, shortcut)?;
     let editor = MenuItem::with_id(app, "editor", "Open editor", true, None::<&str>)?;
+    let shelf = MenuItem::with_id(app, "shelf", "Open shelf", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
     let updates = MenuItem::with_id(app, "updates", "Check for updates…", true, None::<&str>)?;
     let folder = MenuItem::with_id(app, "folder", "Open captures folder", true, None::<&str>)?;
@@ -23,6 +37,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         &[
             &capture,
             &editor,
+            &shelf,
             &PredefinedMenuItem::separator(app)?,
             &settings,
             &folder,
@@ -39,18 +54,15 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "capture" => overlay::begin_capture(app.clone()),
             "editor" => {
-                if app
-                    .state::<crate::state::AppState>()
-                    .capture
-                    .lock()
-                    .map(|c| c.is_some())
-                    .unwrap_or(false)
-                {
-                    overlay::show_editor(app);
-                } else {
+                let state = app.state::<crate::state::AppState>();
+                let empty = state.shelf().current().is_none();
+                if empty {
                     overlay::begin_capture(app.clone());
+                } else {
+                    overlay::show_editor(app);
                 }
             }
+            "shelf" => shelf_window::show(app),
             "settings" => overlay::show_settings(app),
             "updates" => crate::updater::check_now(app.clone()),
             "folder" => {
@@ -60,7 +72,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
                     eprintln!("axio-capture: open folder: {error:#}");
                 }
             }
-            "quit" => app.exit(0),
+            "quit" => ending::quit(app),
             _ => {}
         });
 
