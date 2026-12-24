@@ -99,4 +99,5 @@ jobs:
         run: |
           archive="$RUNNER_TEMP/Axio.Capture_${GITHUB_REF_NAME#v}_third-party-sources.tar"
           node scripts/sources.mjs src-tauri/target/.tauri/appimage-packages.json "$archive"
-          gh release upload "$GITHUB_REF_NAME" "$archive"
+          # A second run replaces the AppImage, so its source has to follow.
+          gh release upload "$GITHUB_REF_NAME" "$archive" --clobber

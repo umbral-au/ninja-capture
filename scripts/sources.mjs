@@ -9,7 +9,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { GTK, download } from "./appimage.mjs";
+import { GTK, download, packages } from "./appimage.mjs";
 import { project } from "./build-paths.mjs";
 
 const OTHERS = {
@@ -53,9 +53,14 @@ Which AppImage files come from which source
 `;
 
 /** The files that a Debian source package's description names, with their hashes. */
-export function sourceFiles(dsc) {
-  const [, list] = dsc.match(/^Checksums-Sha256:\s*\n((?: .+\n?)+)/m);
-  return list.trim().split("\n").map((line) => line.trim().split(/\s+/)).map(([sha256, , name]) => ({ sha256, name }));
+export function sourceFiles(dsc, source, version) {
+  const field = (name) => dsc.match(new RegExp(`^${name}: (.+)$`, "m"))?.[1];
+  if (field("Source") !== source || field("Version") !== version) throw new Error(`The description of ${source} ${version} is for ${field("Source")} ${field("Version")}`);
+  const list = (name) => dsc.match(new RegExp(`^${name}:\\s*\\n((?: .+\\n?)+)`, "m"))[1].trim().split("\n").map((line) => line.trim().split(/\s+/));
+  const files = list("Checksums-Sha256").map(([sha256, , name]) => ({ sha256, name }));
+  const missing = list("Files").map(([, , name]) => name).filter((name) => !files.some((file) => file.name === name));
+  if (missing.length > 0) throw new Error(`The description of ${source} ${version} has no SHA-256 for ${missing.join(", ")}`);
+  return files;
 }
 
 /** Crates in the lock file that `cargo tree` names, with the hash Cargo checks. */
@@ -71,7 +76,7 @@ async function inTurn(jobs, limit = 6) {
   }));
 }
 
-async function pack(packages, archive) {
+async function pack(needed, archive) {
   const work = mkdtempSync(join(dirname(archive), "sources-"));
   const root = join(work, basename(archive, ".tar"));
   const sums = [];
@@ -88,30 +93,30 @@ async function pack(packages, archive) {
       const crate = lockedCrate(lock, name, version);
       files.push({ ...crate, path: `rust/${basename(crate.url)}` });
     }
-    await inTurn(packages.map(({ source, version }) => async () => {
+    await inTurn(needed.map(({ source, version }) => async () => {
       const name = `${source}_${version.replace(/^\d+:/, "")}`;
       const from = `https://launchpad.net/ubuntu/+archive/primary/+sourcefiles/${source}/${encodeURIComponent(version)}/`;
       const response = await fetch(`${from}${encodeURIComponent(`${name}.dsc`)}`);
       if (!response.ok) throw new Error(`Launchpad answered ${response.status} for ${name}`);
       const dsc = await response.text();
-      if (!dsc.includes(`\nVersion: ${version}\n`)) throw new Error(`${name}.dsc is for another version`);
+      const described = sourceFiles(dsc, source, version);
       save(`appimage-libraries/${name}/${name}.dsc`, dsc);
-      for (const file of sourceFiles(dsc)) {
+      for (const file of described) {
         files.push({ url: from + encodeURIComponent(file.name), sha256: file.sha256, path: `appimage-libraries/${name}/${file.name}` });
       }
     }));
     await inTurn(files.map((file) => async () => save(file.path, await download(file))));
-    save("README.txt", `${README}\n${packages.map(({ source, version, lines }) => [`${source} ${version}`, ...lines.map((line) => `  ${line}`), ""].join("\n")).join("\n")}`);
+    save("README.txt", `${README}\n${needed.map(({ source, version, lines }) => [`${source} ${version}`, ...lines.map((line) => `  ${line}`), ""].join("\n")).join("\n")}`);
     writeFileSync(join(root, "SHA256SUMS"), sums.sort((a, b) => a.slice(66) < b.slice(66) ? -1 : 1).join(""));
     // No account names or times from the computer that packs it.
     execFileSync("tar", ["--sort=name", "--owner=0", "--group=0", "--numeric-owner", "--mode=u=rw,go=r,a+X", "--mtime=@0", "-cf", archive, "-C", work, basename(root)], { stdio: "inherit" });
-    console.log(`${basename(archive)} has ${sums.length} files from ${packages.length} Ubuntu source packages and ${files.length} downloads.`);
+    console.log(`${basename(archive)} has ${sums.length} files from ${needed.length} Ubuntu source packages and ${files.length} downloads.`);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
 }
 
 if (process.argv[1] === import.meta.filename) {
-  const [packages, archive] = process.argv.slice(2).map((path) => resolve(path));
-  await pack(JSON.parse(readFileSync(packages, "utf8")), archive);
+  const [list, archive] = process.argv.slice(2).map((path) => resolve(path));
+  await pack(packages(list), archive);
 }

@@ -23,6 +23,9 @@ export function rustflags(env, named) {
   return [...flags.filter(Boolean), ...renames].join("\x1f");
 }
 
+/** Whether a Tauri command makes packages. */
+export const packs = (args) => args.some((arg) => arg === "build" || arg === "bundle");
+
 /** The target asked for, or an empty string for the plain release folder. */
 export function buildTarget(args, env) {
   const { values } = parseArgs({

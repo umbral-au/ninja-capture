@@ -1,7 +1,7 @@
 import { join, resolve } from "node:path";
 import { expect, test } from "vitest";
 // @ts-expect-error A plain script.
-import { buildTarget, folders, leaks, rustflags } from "../scripts/build-paths.mjs";
+import { buildTarget, folders, leaks, packs, rustflags } from "../scripts/build-paths.mjs";
 
 const named = [["/Users/sam lee", "~"], ["D:\\cargo", "~/.cargo"], ["E:\\work\\capture", "."]];
 const app = (text: string, encoding: BufferEncoding = "utf8") =>
@@ -51,4 +51,9 @@ test("the folders are the ones in use", () => {
     .toEqual([home, join(home, ".cargo"), checkout]);
   expect(folders({ CARGO_HOME: cargo }, "/", checkout).map(([folder]: string[]) => folder))
     .toEqual([cargo, checkout]);
+});
+
+test("every command that makes packages gets the checks", () => {
+  for (const args of [["build"], ["bundle", "--bundles", "appimage"], ["-v", "build", "--target", "x"]]) expect(packs(args)).toBe(true);
+  for (const args of [["dev"], ["info"], ["icon", "a.png"], []]) expect(packs(args)).toBe(false);
 });

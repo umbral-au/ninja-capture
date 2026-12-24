@@ -87,10 +87,11 @@ application identifier, settings location and updater verification key.
    before bundling if one of them or another home folder is still named. The
    0.1.1 downloads have some. Mac, Windows and Linux builds have passed.
    The Linux build also adds `third-party-sources.tar` to the draft, with the
-   source of the AppImage's libraries. Do not publish without it. The build
-   stops if the AppImage has a file its notices do not list, or if the
-   AppImage's start program has changed since its licences were read. This
-   has run in a clean Ubuntu 24.04 container, not on GitHub's runner yet.
+   source of the AppImage's libraries. Do not publish without it, or if any
+   part of the release run failed: a second run may have replaced only one of
+   the two. The build stops if the AppImage has a file its notices do not
+   list, or if the AppImage's start program has changed since its licences
+   were read.
 3. Complete Developer ID signing, notarisation and stapling for the
    final Mac bundles and disk images. [Check the portable archives](#portable-updater-archive-acceptance).
    Sign the final updater bytes and refresh the matching feed entries

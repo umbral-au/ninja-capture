@@ -16,11 +16,13 @@ const LOADER = "libpixbufloader-tiff.so";
 const UNUSED = [LOADER, "libtiff.so.6", "libLerc.so.4", "libjbig.so.0"];
 const LOADERS = "usr/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache";
 
-// Written during the build, or part of Axio Capture itself.
+// Written during the build, or part of Axio Capture itself. Whole names, so
+// that nothing else in these folders passes.
 const OURS = [
-  /^AppRun(\.wrapped)?$/, /^apprun-hooks\//, /^[^/]+\.(png|desktop)$/, /^usr\/bin\/axio-capture$/,
-  /^usr\/lib\/Axio Capture\//, /^usr\/share\/(applications|icons)\//,
-  /^usr\/lib\/.*\/(loaders|immodules)\.cache$/, /^usr\/share\/glib-2\.0\/schemas\/gschemas\.compiled$/,
+  /^AppRun(\.wrapped)?$/, /^apprun-hooks\/linuxdeploy-plugin-gtk\.sh$/, /^usr\/bin\/axio-capture$/,
+  /^Axio Capture\.png$/, /^(usr\/share\/applications\/)?Axio Capture\.desktop$/, /^usr\/share\/icons\/hicolor\/[^/]+\/apps\/axio-capture\.png$/,
+  /^usr\/lib\/Axio Capture\/(LICENSE|NOTICE|THIRD-PARTY-NOTICES\.txt)$/, /^usr\/share\/glib-2\.0\/schemas\/gschemas\.compiled$/,
+  /^usr\/lib\/(gdk-pixbuf-2\.0\/2\.10\.0\/loaders|gtk-3\.0\/3\.0\.0\/immodules)\.cache$/,
 ];
 
 // The start program changes without a new name, so the check reads this from it.
@@ -98,25 +100,33 @@ const filesIn = (folder) => inside(folder, (entry) => entry.isFile());
 /** What should not be in the folder, with the links that linuxdeploy makes to it. */
 export const leftOut = (folder) => inside(folder, (entry) => UNUSED.includes(entry.name));
 
-const copied = (files) => files.filter((file) => !OURS.some((own) => own.test(file)));
+export const copied = (files) => files.filter((file) => !OURS.some((own) => own.test(file)));
 const run = (program, args, options = {}) =>
   execFileSync(program, args, { encoding: "utf8", maxBuffer: 2 ** 28, env: { ...process.env, LC_ALL: "C" }, ...options });
 // readelf fails when one of many files is not a program, and still reads the rest.
 const inspect = (paths, cwd) => programs(
   spawnSync("readelf", ["-Wnd", ...paths], { cwd, encoding: "utf8", maxBuffer: 2 ** 28, env: { ...process.env, LC_ALL: "C" } }).stdout,
 );
-const packagesFile = (tools) => join(tools, "appimage-packages.json");
+export const packagesFile = (tools) => join(tools, "appimage-packages.json");
 const stoppedFile = (tools) => join(tools, "stopped.txt");
 
 /** Why our step stopped the build. Tauri says only that linuxdeploy failed. */
 export const stopped = (tools) => existsSync(stoppedFile(tools)) ? readFileSync(stoppedFile(tools), "utf8") : "";
 
+/** The Ubuntu packages of the last AppImage, for the source archive. */
+export function packages(path) {
+  const found = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : [];
+  if (found.length === 0) throw new Error(`${basename(path)} names no packages. Build the AppImage first.`);
+  return found;
+}
+
 /** Put our step where Tauri looks for linuxdeploy's GTK step. */
-export async function prepare(tools) {
+export async function prepare(tools, get = download) {
   mkdirSync(tools, { recursive: true });
-  rmSync(stoppedFile(tools), { force: true });
+  // From an earlier build.
+  for (const file of [stoppedFile(tools), packagesFile(tools)]) rmSync(file, { force: true });
   const executable = { mode: 0o755 };
-  writeFileSync(join(tools, "gtk-upstream.sh"), await download(GTK), executable);
+  writeFileSync(join(tools, "gtk-upstream.sh"), await get(GTK), executable);
   writeFileSync(join(tools, "linuxdeploy-plugin-gtk.sh"), `#!/usr/bin/env bash
 set -e
 tools="$(dirname "$(readlink -f "$0")")"

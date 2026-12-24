@@ -7,7 +7,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import cli from "@tauri-apps/cli";
 import { check, prepare, stopped } from "./appimage.mjs";
-import { buildTarget, folders, project, rustflags } from "./build-paths.mjs";
+import { buildTarget, folders, packs, project, rustflags } from "./build-paths.mjs";
 
 const args = process.argv.slice(2);
 
@@ -29,7 +29,7 @@ async function build() {
   for (const name of built) check(join(folder, name));
 }
 
-(args[0] === "build" ? build() : cli.run(args, "pnpm tauri")).catch((error) => {
+(packs(args) ? build() : cli.run(args, "pnpm tauri")).catch((error) => {
   cli.logError(error.message);
   process.exit(1);
 });
