@@ -1,6 +1,10 @@
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test } from "vitest";
 // @ts-expect-error A plain script.
-import { owners, programs, unlisted, withoutLoader } from "../scripts/appimage.mjs";
+import { leftOut, owners, programs, stopped, unlisted, withoutLoader } from "../scripts/appimage.mjs";
 // @ts-expect-error A plain script.
 import { lockedCrate, sourceFiles } from "../scripts/sources.mjs";
 
@@ -10,6 +14,23 @@ test("a loader that is left out is also gone from GTK's list of loaders", () => 
   expect(withoutLoader(list, "libpixbufloader-tiff.so"))
     .toBe(`# GdkPixbuf Image Loader Modules file\n#\n${loader("svg")}\n${loader("xbm")}\n`);
   expect(() => withoutLoader(list, "libpixbufloader-gone.so")).toThrow("libpixbufloader-gone.so");
+});
+
+test("a link to a library that is left out goes with it", () => {
+  const folder = mkdtempSync(join(tmpdir(), "axio-"));
+  mkdirSync(join(folder, "loaders"));
+  for (const file of ["libtiff.so.6", "libz.so.1", "loaders/libpixbufloader-tiff.so"]) writeFileSync(join(folder, file), "");
+  symlinkSync("loaders/libpixbufloader-tiff.so", join(folder, "libpixbufloader-tiff.so"));
+  symlinkSync("gone", join(folder, "libjbig.so.0"));
+  expect(leftOut(folder)).toEqual(["libjbig.so.0", "libpixbufloader-tiff.so", "libtiff.so.6", join("loaders", "libpixbufloader-tiff.so")]);
+});
+
+test("the reason our step stopped the build is kept, because Tauri does not show it", () => {
+  const folder = mkdtempSync(join(tmpdir(), "axio-"));
+  expect(stopped(folder)).toBe("");
+  const { status } = spawnSync(process.execPath, ["scripts/appimage.mjs", "finish", folder, folder]);
+  expect(status).toBe(1);
+  expect(stopped(folder)).toContain("loaders.cache");
 });
 
 test("what a library is and needs comes from readelf", () => {

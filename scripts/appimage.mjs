@@ -89,10 +89,15 @@ export function unlisted(files, notices) {
   return files.filter((file) => !lines.has(file));
 }
 
-const filesIn = (folder) => readdirSync(folder, { recursive: true, withFileTypes: true })
-  .filter((entry) => entry.isFile())
+const inside = (folder, kind) => readdirSync(folder, { recursive: true, withFileTypes: true })
+  .filter(kind)
   .map((entry) => relative(folder, join(entry.parentPath, entry.name)))
   .sort();
+const filesIn = (folder) => inside(folder, (entry) => entry.isFile());
+
+/** What should not be in the folder, with the links that linuxdeploy makes to it. */
+export const leftOut = (folder) => inside(folder, (entry) => UNUSED.includes(entry.name));
+
 const copied = (files) => files.filter((file) => !OURS.some((own) => own.test(file)));
 const run = (program, args, options = {}) =>
   execFileSync(program, args, { encoding: "utf8", maxBuffer: 2 ** 28, env: { ...process.env, LC_ALL: "C" }, ...options });
@@ -101,10 +106,15 @@ const inspect = (paths, cwd) => programs(
   spawnSync("readelf", ["-Wnd", ...paths], { cwd, encoding: "utf8", maxBuffer: 2 ** 28, env: { ...process.env, LC_ALL: "C" } }).stdout,
 );
 const packagesFile = (tools) => join(tools, "appimage-packages.json");
+const stoppedFile = (tools) => join(tools, "stopped.txt");
+
+/** Why our step stopped the build. Tauri says only that linuxdeploy failed. */
+export const stopped = (tools) => existsSync(stoppedFile(tools)) ? readFileSync(stoppedFile(tools), "utf8") : "";
 
 /** Put our step where Tauri looks for linuxdeploy's GTK step. */
 export async function prepare(tools) {
   mkdirSync(tools, { recursive: true });
+  rmSync(stoppedFile(tools), { force: true });
   const executable = { mode: 0o755 };
   writeFileSync(join(tools, "gtk-upstream.sh"), await download(GTK), executable);
   writeFileSync(join(tools, "linuxdeploy-plugin-gtk.sh"), `#!/usr/bin/env bash
@@ -121,7 +131,7 @@ fi
 
 /** The last step before the folder becomes the AppImage. */
 function finish(appdir, tools) {
-  for (const file of filesIn(appdir)) if (UNUSED.includes(basename(file))) rmSync(join(appdir, file));
+  for (const file of leftOut(appdir)) rmSync(join(appdir, file));
   writeFileSync(join(appdir, LOADERS), withoutLoader(readFileSync(join(appdir, LOADERS), "utf8"), LOADER));
 
   const files = copied(filesIn(appdir));
@@ -188,15 +198,23 @@ export function check(appimage) {
     run(appimage, ["--appimage-extract"], { cwd: folder, stdio: ["ignore", "ignore", "inherit"] });
     const root = join(folder, "squashfs-root");
     const files = filesIn(root);
-    const wrong = [
-      ...files.filter((file) => UNUSED.includes(basename(file))),
+    const wrong = new Set([
+      ...leftOut(root),
       ...unlisted(copied(files), readFileSync(join(root, "usr/lib/Axio Capture", basename(FILE)), "utf8")),
-    ];
-    if (wrong.length > 0) throw new Error(`The AppImage has files its notices do not list, or that should be left out:\n${wrong.join("\n")}`);
+    ]);
+    if (wrong.size > 0) throw new Error(`The AppImage has files its notices do not list, or that should be left out:\n${[...wrong].join("\n")}`);
     console.log("The AppImage's notices list every file in it.");
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
 }
 
-if (process.argv[1] === import.meta.filename && process.argv[2] === "finish") finish(process.argv[3], process.argv[4]);
+if (process.argv[1] === import.meta.filename && process.argv[2] === "finish") {
+  const [appdir, tools] = process.argv.slice(3);
+  try {
+    finish(appdir, tools);
+  } catch (error) {
+    writeFileSync(stoppedFile(tools), error.message);
+    throw error;
+  }
+}
