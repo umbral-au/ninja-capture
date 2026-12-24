@@ -9,9 +9,9 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "tauri": "tauri",
+    "tauri": "node scripts/tauri.mjs",
     "app": "tauri dev",
-    "app:build": "tauri build",
+    "app:build": "node scripts/tauri.mjs build",
     "test": "vitest run",
     "lint": "eslint src"
   },

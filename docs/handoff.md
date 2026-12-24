@@ -84,6 +84,11 @@ application identifier, settings location and updater verification key.
    only that tag. The [release workflow](../.github/workflows/release.yml)
    prepares a draft with both Mac architectures, Windows, Linux,
    updater signatures and `latest.json`.
+   `pnpm tauri build` and `pnpm app:build` rename your home, Cargo and project
+   folders in the app, and `scripts/check-build-paths.mjs` stops the build
+   before bundling if one of them or another home folder is still named. The
+   0.1.1 downloads have some. Only a Mac build has gone through this check, so
+   try Windows and Linux before the tag.
 3. Complete Developer ID signing, notarisation and stapling for the
    final Mac bundles and disk images. [Check the portable archives](#portable-updater-archive-acceptance).
    Sign the final updater bytes and refresh the matching feed entries
