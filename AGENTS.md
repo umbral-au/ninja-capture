@@ -26,6 +26,7 @@ pnpm app                         # native Tauri dev
 pnpm lint && pnpm typecheck && pnpm test && pnpm build
 pnpm app:build                   # native bundles in src-tauri/target/release/bundle
 python3 scripts/check-release.py # version agreement
+pnpm notices                     # after changing a dependency; CI runs it with --check
 ```
 
 In `src-tauri/`: `cargo check --locked`, `cargo fmt -- --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`.
@@ -47,6 +48,7 @@ In `src-tauri/`: `cargo check --locked`, `cargo fmt -- --check`, `cargo clippy -
 - Keep automatic update checks disabled in debug builds and when `check_updates` is off. Tray checks are interactive: install only after user acceptance, restart only after successful install, and run blocking dialogs off the main thread. Claim a task from `AppState::endings` before any update, move or relaunch, and route new actions that end the process through `ending::install` or `discard::guard`, so they never overlap, cut a selection short or lose an open capture without a warning. `guard` waits for the selection in progress, so never call it from a capture: the Screen Recording relaunch runs inside one and uses `grant::confirm_relaunch`, which must not wait. Tray Quit and the Mac menu's Quit go through `ending::quit`, which warns but never waits, so nobody is trapped in the app. Keep the macOS move-to-Applications offer so the updater targets one installed copy.
 - `bundle.createUpdaterArtifacts` requires the contents of `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (an empty string if the key has none; Tauri CLI 2.11 ignores `_PATH` and prompts when unset) loaded via approved secret handling.
 - Set `APPLE_SIGNING_IDENTITY` to an authorized Apple Development identity for stable local Screen Recording grants on macOS (ad-hoc signatures change on rebuild). Distribution requires Developer ID signing, notarization, and stapling; keep Gatekeeper and updater-artifact verification separate from runtime acceptance.
+- Keep every part of every package in its notices: `scripts/notices.mjs` writes `THIRD-PARTY-NOTICES.txt` from the lock files and fails on a dependency without its licence text, and `scripts/appimage.mjs` adds what the AppImage copies from Ubuntu and refuses a file it does not list. Read a licence the script does not know before adding it. The AppImage has GPL and LGPL libraries, so `scripts/sources.mjs` must put their source on the same release page.
 - Align versions across `package.json`, `src-tauri/Cargo.toml`, and `src-tauri/tauri.conf.json`. The `v*` workflow produces signed artifacts and `latest.json` in a draft — review before publishing to the live feed. Keep Ubuntu 24.04 for `xcap` PipeWire bindings. If a failed DMG build leaves a mounted image, identify and detach the affected image before retrying (`pnpm app:build --bundles app` builds an app-only artifact).
 
 ## Definition of done

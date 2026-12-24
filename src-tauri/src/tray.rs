@@ -31,6 +31,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
     let updates = MenuItem::with_id(app, "updates", "Check for updates…", true, None::<&str>)?;
     let folder = MenuItem::with_id(app, "folder", "Open captures folder", true, None::<&str>)?;
+    let licences = MenuItem::with_id(app, "licences", "Open-source licences", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Axio Capture", true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
@@ -42,6 +43,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             &settings,
             &folder,
             &updates,
+            &licences,
             &PredefinedMenuItem::separator(app)?,
             &quit,
         ],
@@ -70,6 +72,16 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
                 let _ = std::fs::create_dir_all(&dir);
                 if let Err(error) = export::reveal(&dir) {
                     eprintln!("axio-capture: open folder: {error:#}");
+                }
+            }
+            "licences" => {
+                let opened = app
+                    .path()
+                    .resource_dir()
+                    .map_err(anyhow::Error::from)
+                    .and_then(|dir| export::reveal(&dir.join(export::NOTICES)));
+                if let Err(error) = opened {
+                    eprintln!("axio-capture: open licences: {error:#}");
                 }
             }
             "quit" => ending::quit(app),

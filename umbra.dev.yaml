@@ -10,6 +10,7 @@ actions:
     - {executable: pnpm, arguments: [install, --frozen-lockfile], cwd: .}
     - {executable: cargo, arguments: [fetch, --locked], cwd: src-tauri}
   check:
+    - {executable: pnpm, arguments: [notices, --check], cwd: .}
     - {executable: pnpm, arguments: [lint], cwd: .}
     - {executable: pnpm, arguments: [typecheck], cwd: .}
     - {executable: pnpm, arguments: [test], cwd: .}

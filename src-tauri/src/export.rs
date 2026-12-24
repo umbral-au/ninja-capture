@@ -136,6 +136,18 @@ pub fn copy(picture: &Final) -> Result<()> {
     Ok(())
 }
 
+/// The licences of everything the app includes, packaged beside it.
+pub const NOTICES: &str = "THIRD-PARTY-NOTICES.txt";
+
+/// Tauri's folders on Windows start with `\\?\`, which Explorer does not open.
+#[cfg(any(target_os = "windows", test))]
+fn for_explorer(path: &Path) -> &Path {
+    path.to_str()
+        .and_then(|path| path.strip_prefix(r"\\?\"))
+        .filter(|path| !path.starts_with("UNC"))
+        .map_or(path, Path::new)
+}
+
 pub fn reveal(path: &Path) -> Result<()> {
     #[cfg(target_os = "macos")]
     let mut command = {
@@ -146,7 +158,7 @@ pub fn reveal(path: &Path) -> Result<()> {
     #[cfg(target_os = "windows")]
     let mut command = {
         let mut c = std::process::Command::new("explorer");
-        c.arg(path);
+        c.arg(for_explorer(path));
         c
     };
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -165,6 +177,26 @@ pub fn reveal(path: &Path) -> Result<()> {
 mod tests {
     use super::*;
     use crate::settings::Settings;
+
+    #[test]
+    fn the_notices_the_tray_opens_are_in_every_package() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let packaged = config["bundle"]["resources"].as_object().unwrap();
+        assert!(packaged.values().any(|name| name == NOTICES));
+    }
+
+    #[test]
+    fn explorer_gets_a_path_it_can_open() {
+        let opened = |path| for_explorer(Path::new(path)).to_str().unwrap();
+        assert_eq!(
+            opened(r"\\?\C:\Program Files\Axio Capture\a.txt"),
+            r"C:\Program Files\Axio Capture\a.txt"
+        );
+        for unchanged in [r"C:\a.txt", r"\\?\UNC\server\a.txt", "/usr/lib/a.txt"] {
+            assert_eq!(opened(unchanged), unchanged);
+        }
+    }
 
     fn settings_in(dir: &Path, pattern: &str) -> Settings {
         Settings {

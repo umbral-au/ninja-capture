@@ -1,0 +1,22 @@
+{
+  "alloc-stdlib": ["alloc-stdlib.txt"],
+  "block2": ["mit.txt"],
+  "clipboard-win": ["clipboard-win.txt"],
+  "cookie-factory": ["cookie-factory.txt"],
+  "dispatch2": ["mit.txt"],
+  "dlopen2": ["dlopen2.txt"],
+  "drm-fourcc": ["mit.txt"],
+  "gbm-sys": ["gbm.txt"],
+  "gl": ["gl.txt"],
+  "libappindicator-sys": ["libappindicator.txt"],
+  "libwayshot-xcap": ["libwayshot.txt"],
+  "mac-notification-sys": ["mac-notification-sys.txt"],
+  "objc2": ["mit.txt"],
+  "objc2-*": ["mit.txt"],
+  "siphasher": ["mit.txt"],
+  "unic-*": ["mit.txt"],
+  "webview2-com": ["webview2-com.txt"],
+  "webview2-com-sys": ["webview2-com.txt", "webview2-loader.txt", "webview2-loader-notice.txt"],
+  "zune-core": ["zune.txt"],
+  "zune-jpeg": ["zune.txt"]
+}
