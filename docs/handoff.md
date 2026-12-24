@@ -37,6 +37,7 @@ Apache-2.0, public from day one.
 
 ```bash
 pnpm install --frozen-lockfile
+pnpm notices --check
 pnpm lint && pnpm typecheck && pnpm test && pnpm build
 python3 scripts/check-release.py
 (cd src-tauri && cargo fmt -- --check && cargo check --locked && \
@@ -85,6 +86,11 @@ application identifier, settings location and updater verification key.
    folders in the app, and `scripts/check-build-paths.mjs` stops the build
    before bundling if one of them or another home folder is still named. The
    0.1.1 downloads have some. Mac, Windows and Linux builds have passed.
+   The Linux build also adds `third-party-sources.tar` to the draft, with the
+   source of the AppImage's libraries. Do not publish without it. The build
+   stops if the AppImage has a file its notices do not list, or if the
+   AppImage's start program has changed since its licences were read. This
+   part has not run on Linux yet.
 3. Complete Developer ID signing, notarisation and stapling for the
    final Mac bundles and disk images. [Check the portable archives](#portable-updater-archive-acceptance).
    Sign the final updater bytes and refresh the matching feed entries

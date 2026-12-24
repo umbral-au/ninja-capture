@@ -69,6 +69,8 @@ jobs:
             libpipewire-0.3-dev libgbm-dev libdrm-dev libegl1-mesa-dev libwayland-dev clang
 
       - run: pnpm install --frozen-lockfile
+      - run: pnpm notices --check
+        if: matrix.platform == 'ubuntu-24.04'
       - run: pnpm lint
       - run: pnpm test
       - run: pnpm build
@@ -88,3 +90,13 @@ jobs:
           prerelease: false
           includeUpdaterJson: true
           args: ${{ matrix.args }}
+
+      # The AppImage copies libraries under the GPL and LGPL from this runner.
+      - name: Add their source to the draft
+        if: matrix.platform == 'ubuntu-24.04'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          archive="$RUNNER_TEMP/Axio.Capture_${GITHUB_REF_NAME#v}_third-party-sources.tar"
+          node scripts/sources.mjs src-tauri/target/.tauri/appimage-packages.json "$archive"
+          gh release upload "$GITHUB_REF_NAME" "$archive"
