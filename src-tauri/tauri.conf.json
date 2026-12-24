@@ -35,6 +35,11 @@
         "depends": []
       }
     },
+    "resources": {
+      "../LICENSE": "LICENSE",
+      "../NOTICE": "NOTICE",
+      "../THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt"
+    },
     "createUpdaterArtifacts": true
   },
   "plugins": {

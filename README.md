@@ -300,4 +300,9 @@ release, what is proven, and what comes next.
 
 Apache-2.0. See `LICENSE` and `NOTICE`.
 
+[`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt) has the licences of
+everything the app includes. Every package carries it, and **Open-source
+licences** in the tray menu opens it. After changing a dependency, run
+`pnpm notices` and commit the result.
+
 Frontend lint and standalone typecheck commands: [September 5 verification](docs/receipts/2026-09/lint-verification-2026-09-05.md).

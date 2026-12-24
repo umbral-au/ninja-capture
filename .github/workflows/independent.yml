@@ -31,6 +31,7 @@ jobs:
             libxcb1-dev libxcb-randr0-dev libxcb-shm0-dev libxrandr-dev libdbus-1-dev \
             libpipewire-0.3-dev libgbm-dev libdrm-dev libegl1-mesa-dev libwayland-dev clang
       - run: pnpm install --frozen-lockfile
+      - run: pnpm notices --check
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test

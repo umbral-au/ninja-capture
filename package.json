@@ -13,7 +13,8 @@
     "app": "tauri dev",
     "app:build": "node scripts/tauri.mjs build",
     "test": "vitest run",
-    "lint": "eslint src"
+    "lint": "eslint src",
+    "notices": "node scripts/notices.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.9.0"
