@@ -40,7 +40,7 @@ const BODIES = {
   Zlib: /provided .as-is., without any express/i,
 };
 
-const INTRODUCTION = `Axio Capture is Copyright 2026 Umbra, under the Apache License, Version 2.0. See
+const INTRODUCTION = `Axio Capture is Copyright 2026 Umbral, under the Apache License, Version 2.0. See
 LICENSE and NOTICE. It includes work by other people, listed here with their
 licences and copyright notices. Each part gives the numbers of its licence texts,
 which are at the end. Where a part offers a choice of licences, every licence file
